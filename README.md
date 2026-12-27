@@ -4,6 +4,17 @@ An unofficial decompilation: a Windows program built from your own ROM of *Kirby
 The game belongs to Nintendo and HAL Laboratory, who have nothing to do with this project; no ROM is included. The goal is what the
 NES projects have: widescreen, a steady 60 FPS, no flicker, and readable C.
 
+![Kirby with the Jet ability flies between striped columns and trees full of bells, at night](docs/screenshots/bubbly_clouds.png)
+
+| | |
+|---|---|
+| ![Spring Breeze: Kirby and a helper in front of the tree Whispy Woods](docs/screenshots/whispy_woods.png) | ![Dyna Blade: a sword fight in front of colorful houses and mountains](docs/screenshots/dyna_blade.png) |
+| ![Gourmet Race: Kirby and King Dedede start to run](docs/screenshots/gourmet_race.png) | ![The Great Cave Offensive: Kirby above the entrance of the cave](docs/screenshots/great_cave.png) |
+| ![Revenge of Meta Knight: a forest at sunset, with a message of the crew below](docs/screenshots/meta_knight.png) | ![Milky Way Wishes: the planet Floria](docs/screenshots/milky_way.png) |
+| ![Megaton Punch: the hall full of spectators](docs/screenshots/megaton_punch.png) | ![The Arena: Kirby before a fight](docs/screenshots/arena.png) |
+
+The first picture is as wide as it gets, the others are 16:9. The console shows 256 of their 598 and 398 columns.
+
 **State: milestone 5 of 6.** The game's code on the SA-1 is recompiled to C. In random play through
 all rooms, menus, bosses and endings, nothing of it was left to the interpreter; should something be missing, it is
 interpreted. The S-CPU is always interpreted. The game no longer slows down when
