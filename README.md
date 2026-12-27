@@ -4,8 +4,9 @@ An unofficial decompilation: a Windows program built from your own ROM of *Kirby
 The game belongs to Nintendo and HAL Laboratory, who have nothing to do with this project; no ROM is included. The goal is what the
 NES projects have: widescreen, a steady 60 FPS, no flicker, and readable C.
 
-**State: milestone 2 of 6.** The game's code on the SA-1 is recompiled to C where it is known, and
-interpreted elsewhere; the S-CPU is interpreted. The picture is the original 256x224. No
+**State: milestone 3 of 6.** The game's code on the SA-1 is recompiled to C. In random play through
+all rooms, menus, bosses and endings, nothing of it was left to the interpreter; should something be missing, it is
+interpreted. The S-CPU is always interpreted. The picture is the original 256x224. No
 widescreen yet, and slowdown and flicker are still those of the original.
 
 ## Building
@@ -43,7 +44,8 @@ python tools/reference.py     # memory and pictures against Mesen 2, see docs/re
 python tools/explore.py START.state FRAME FOLDER    # plays by itself and looks for new rooms
 python tools/explore.py ... --diff                  # and compares recompiled with interpreted, adds coverage
 python tools/visit.py                               # the same directly in every room, with any ability
-python tools/visit.py --menus 50                    # in the menus; --exit 4: endings
+python tools/visit.py --menus 50                    # in the menus; --exit 4: endings; --map 24: Dyna Blade's map
+python tools/visit.py 6 --weak --two                # bosses that need one hit only, with two players
 python tools/disasm.py [--list ADDRESS]             # what was found, or one function
 build/cmake/super-star.exe --headless --replay tests/replays/green_greens.txt --frames 18900 --poke 737C=46 --shots FOLDER 600
 ```

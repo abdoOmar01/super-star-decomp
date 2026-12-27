@@ -1,14 +1,17 @@
 """Goes into rooms of the game directly, plays there at random, and compares the recompiled game
 with the interpreted one: memory, time and picture of every frame.
 
-    python tools/visit.py [GAME[.STAGE[.ROOM]] ...] [--exit KIND] [--frames N] [--seed N] [--two] [--jobs N] [--coverage] [--pictures DIR]
-    python tools/visit.py --menus NUMBER ...
+    python tools/visit.py [GAME[.STAGE[.ROOM]] ...] [--exit KIND] [--frames N] [--seed N] [--two] [--weak] [--jobs N] [--coverage] [--pictures DIR]
+    python tools/visit.py --menus NUMBER | --map NUMBER ...
 
 --exit leaves the first room of every stage soon after the start. KIND: 0 room again, 1 map, 2 game over,
-3 stage finished, 4 game finished. --menus makes that many attempts in the menus, with everything unlocked.
+3 stage finished, 4 game finished. --map makes that many attempts that go from the map of Dyna Blade to the
+trials and to the fight with the enemy that walks there. --menus makes that many attempts in the menus,
+with everything unlocked.
 
-Without a place: all rooms. Every attempt begins in front of the first stage of Spring Breeze,
-where the place is overwritten. Kirby gets a random ability and helper. --two: a second player joins in and plays, too. --coverage adds what ran to
+Without a place: all rooms. Every attempt begins in front of the first stage of Spring Breeze, where the
+place is overwritten. Kirby gets a random ability and helper. --two: a second player joins in and plays, too.
+--weak: one hit is enough for every enemy, so bosses get beaten, too. --coverage adds what ran to
 tests/coverage.txt. Tells which code was interpreted because it was not known.
 """
 import argparse
@@ -29,6 +32,7 @@ OUT = os.path.join(regress.ROOT, "build", "visit")
 BEFORE = 3834           # frame of spring_breeze.txt before the stage begins
 MENU = 1910             # on the board with the games
 SHOWN = 4300            # the room is there
+ON_MAP = 5400           # on the map of Dyna Blade, after a finished stage
 # game, stage and room, in the forms the game keeps them
 PLACE = lambda g, s, r: {"32EA": g, "32EC": 2 * g, "32EE": s, "32F0": 2 * s, "32F2": r, "32F4": 4 * r & 255, "32F5": 4 * r >> 8}
 
@@ -55,6 +59,20 @@ def menu(number, state, args):
     with open(base + ".txt", "w") as f:
         f.write("%d .\n" % MENU + "".join("%d %s\n" % k for k in to_game + menu_keys(r, args.frames)))
     return compare(base, (number,), MENU + args.frames, ["--load", state, "--replay", base + ".txt"], args)
+
+
+def from_map(number, state, args):
+    """to one of the two trials, or into the enemy that walks over the map"""
+    r = random.Random("map %d %d" % (number, args.seed))
+    base = os.path.join(OUT, "map%d" % number)
+    keys = explore.moves(r, args.frames)
+    with open(base + ".txt", "w") as f:
+        f.write("%d .\n" % (ON_MAP + 200) + "".join("%d %s\n" % k for k in (second_player(r, keys) if args.two else keys)))
+    options = ["--load", state, "--replay", base + ".txt", "--poke", explore.HEALTH]
+    to = number % 3
+    for at, v in ({"7392": 0xFF, "7393": 0xFF} if to == 2 else {"32EE": 5 + to, "32F0": 2 * (5 + to), "7392": 1}).items():
+        options += ["--poke", "%s=%X@%d-%d" % (at, v, ON_MAP + 5, ON_MAP + 5)]
+    return compare(base, (number,), ON_MAP + 200 + args.frames, options, args)
 
 
 def visit(place, state, args):
@@ -84,6 +102,10 @@ def visit(place, state, args):
 
 def compare(base, place, end, options, args):
     """-> dict with what was seen"""
+    if args.weak:
+        for at in range(0x18, 0x28, 2):
+            options = options + ["--poke", "%X=1@%d-%d" % (0x77CE + at, end - args.frames + 200, end)]
+            options += ["--poke", "%X=0@%d-%d" % (0x77CF + at, end - args.frames + 200, end)]
     options = [regress.EXE, "--headless", "--frames", str(end)] + options
     c = ["--ramlog", base + ".c", "--misses", base + ".misses", "--watch", ",".join((explore.ROOM, "32EA", "32EE", "7390", "739C")), base + ".log"]
     if args.pictures:
@@ -107,7 +129,7 @@ def compare(base, place, end, options, args):
         for line in f:
             _, room, game, stage, mode, _ = map(int, line.split())
             out["modes"].add(mode)
-            if mode == 3:
+            if mode in (3, 13, 14):
                 out["seen"].add((game, stage, room // 4))
     if out["bad"] is None:
         for ext in (".c", ".interp", ".misses", ".log"):
@@ -141,6 +163,23 @@ def menu_state(path):
     return path
 
 
+def map_state(path):
+    keys = path + ".txt"
+    with open(os.path.join(regress.ROOT, "tests", "replays", "spring_breeze.txt")) as f, open(keys, "w") as g:
+        at = 0                      # the same up to the stage, then only A from time to time
+        for line in f:
+            n = line.split("#")[0].split()
+            if n and at < BEFORE:
+                g.write("%d %s\n" % (min(int(n[0]), BEFORE - at), n[1]))
+                at += int(n[0])
+        g.write("%d .\n" % (SHOWN + 200 - BEFORE) + "4 A\n36 .\n" * 14)
+    pokes = ["%s=%X@%d-%d" % (a, v, BEFORE + 1, BEFORE + 3) for a, v in PLACE(1, 0, 0).items()]
+    pokes += ["%s=%X@%d-%d" % (a, v, SHOWN + 100, SHOWN + 100) for a, v in {"7394": 3, "3334": 15, "73A4": 1}.items()]
+    regress.run(dict(frames=ON_MAP + 1, replay=os.path.abspath(keys)), "--save-at", str(ON_MAP), path, *[o for p in pokes for o in ("--poke", p)])
+    os.remove(keys)
+    return path
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("places", nargs="*")
@@ -149,7 +188,9 @@ def main():
     ap.add_argument("--jobs", type=int, default=regress.JOBS)
     ap.add_argument("--exit", type=int, choices=range(5))
     ap.add_argument("--menus", type=int, default=0)
+    ap.add_argument("--map", type=int, default=0)
     ap.add_argument("--two", action="store_true")
+    ap.add_argument("--weak", action="store_true")
     ap.add_argument("--coverage", action="store_true")
     ap.add_argument("--pictures")
     args = ap.parse_args()
@@ -165,6 +206,9 @@ def main():
     if args.menus:
         os.remove(state)
         places, what, state = range(args.menus), menu, menu_state(os.path.join(OUT, "menu%d.state" % os.getpid()))
+    if args.map:
+        os.remove(state)
+        places, what, state = range(args.map), from_map, map_state(os.path.join(OUT, "map%d.state" % os.getpid()))
     misses, seen, modes, files, bad, interpreted, total = collections.Counter(), set(), set(), [], 0, 0, 0
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         for v in pool.map(lambda p: what(p, state, args), places):

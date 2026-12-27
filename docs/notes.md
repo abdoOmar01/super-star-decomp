@@ -44,6 +44,9 @@ RAM (`$000E`, `$0026`) for jobs. Mailboxes: `$3008/$300A` to the S-CPU, `$300C/$
 A stage ends when `$7392` is set; `$7394` tells how: 0 through a door into room `$32F2`, 1 to the map, 2 game over,
 3 stage finished, 4 game finished. `$3334` = 15 with `$73A4` = 1 fades out first and then does that.
 
+On Dyna Blade's map `$7392` = 1 enters stage `$32EE`; 5 and 6 are the trials (mode 13). `$7392` < 0 is the enemy
+that walks there (mode 14).
+
 ## Rooms
 
 All rooms are listed at `$FF:000C` (`tools/rooms.py`): 319 in 11 games. 0 Spring Breeze, 1 Dyna Blade, 2 Gourmet Race,
@@ -69,4 +72,5 @@ in play, as he only has it while he sleeps.
 | `$6894`, `$690E` | Kirby's position, x and y |
 | `$737C`, `$737E` | health of Kirby and of the helper, 70 (`$46`) when full |
 | `$749F`, `$74A1` | their abilities |
+| `$77CE`... | health of enemies and bosses, from `$77E6` on |
 | `$7F00-$7FFF` | battery save; three files of `$4F` bytes from `$7F04`, `$7F0A-$7F10`: what is done |

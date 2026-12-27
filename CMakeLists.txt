@@ -23,7 +23,7 @@ set(GEN "${CMAKE_SOURCE_DIR}/gen")
 file(GLOB COVERAGE_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tests/coverage*.txt)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${COVERAGE_FILES} ${ROM}
   ${CMAKE_SOURCE_DIR}/config/super-star.yaml ${CMAKE_SOURCE_DIR}/tools/recomp.py ${CMAKE_SOURCE_DIR}/tools/disasm.py
-  ${CMAKE_SOURCE_DIR}/tools/m65816.py ${CMAKE_SOURCE_DIR}/tools/rom.py)
+  ${CMAKE_SOURCE_DIR}/tools/m65816.py ${CMAKE_SOURCE_DIR}/tools/bytecode.py ${CMAKE_SOURCE_DIR}/tools/rom.py)
 execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/recomp.py ${GEN}
   RESULT_VARIABLE FAILED)
 if(FAILED)
