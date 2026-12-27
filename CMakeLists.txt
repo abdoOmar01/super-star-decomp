@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(super-star C ASM)
 
 set(CMAKE_C_STANDARD 11)
@@ -6,7 +6,18 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# the first Python that has what the tools need: there may be others on the computer
+function(has_packages RESULT PROGRAM)
+  execute_process(COMMAND ${PROGRAM} -c "import numpy, yaml" RESULT_VARIABLE FAILED OUTPUT_QUIET ERROR_QUIET)
+  if(FAILED)
+    set(${RESULT} FALSE PARENT_SCOPE)
+  endif()
+endfunction()
+find_program(Python3_EXECUTABLE NAMES python3 python NAMES_PER_DIR VALIDATOR has_packages)
+if(NOT Python3_EXECUTABLE)
+  message(FATAL_ERROR "No Python with the packages numpy and yaml was found. README.md says how to install them.")
+endif()
+message(STATUS "Python: ${Python3_EXECUTABLE}")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)
 

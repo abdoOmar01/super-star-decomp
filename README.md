@@ -1,8 +1,8 @@
 # Kirby Super Star, native
 
-An unofficial decompilation: a Windows program built from your own ROM of *Kirby Super Star* (SNES, USA).
-The game belongs to Nintendo and HAL Laboratory, who have nothing to do with this project; no ROM is included. The goal is what the
-NES projects have: widescreen, a steady 60 FPS, no flicker, and readable C.
+*Kirby Super Star* (SNES, USA) as a native Windows program: true widescreen, no slowdown, no flicker. It is built from
+your own ROM. The game's machine code is translated to C automatically; turning that into C that people can read is
+the next step.
 
 ![Kirby with the Jet ability flies between striped columns and trees full of bells, at night](docs/screenshots/bubbly_clouds.png)
 
@@ -13,66 +13,115 @@ NES projects have: widescreen, a steady 60 FPS, no flicker, and readable C.
 | ![Revenge of Meta Knight: inside the Halberd, with a guard behind a row of star blocks](docs/screenshots/meta_knight.png) | ![Milky Way Wishes: the planet Floria](docs/screenshots/milky_way.png) |
 | ![Megaton Punch: the hall full of spectators](docs/screenshots/megaton_punch.png) | ![The Arena: Kirby before a fight](docs/screenshots/arena.png) |
 
-The first picture is as wide as it gets, the others are 16:9. The console shows 256 of their 598 and 398 columns.
+The first picture has the widest shape there is, the others are 16:9.
 
-**State: milestone 5 of 6.** The game's code on the SA-1 is recompiled to C. In random play through
-all rooms, menus, bosses and endings, nothing of it was left to the interpreter; should something be missing, it is
-interpreted. The S-CPU is always interpreted. The game no longer slows down when
-much happens at once, and sprites do not vanish when many are side by side. The picture fills a window of any shape up
-to 8:3: rooms, backgrounds and enemies go on to both sides, and menus, titles and endings are continued.
-Still to come: readable C and editable assets.
+**You need your own copy of the ROM.** There is no ROM in this repository, and the game cannot be built without it. The
+finished exe and the folder `gen/` contain data from your ROM, so please don't share them.
+
+> **State of the project:** all games of the collection are playable, from the title to the endings. That was checked
+> with automatic play in every room, not yet by a person from beginning to end. Readable C and editable maps and
+> graphics are [still to come](#state).
+
+## What is different from the console
+
+- **Widescreen without black bars or stretching.** Rooms, backgrounds, enemies and objects continue to both sides, in
+  whatever shape the window has, up to 8:3. Menus, titles, story scenes and endings are continued, too.
+- **Scenery beside small rooms.** Many rooms are only as wide as the old picture. There the landscape goes on as
+  decoration, put together from the way the game's own blocks fit each other.
+- **Enemies come from the edge of the wide picture**, and not out of nowhere in the middle of it. They are seen earlier,
+  so they also start to move earlier.
+- **No slowdown** when much is going on. The short pauses while the game loads something remain.
+- **No flicker.** Sprites do not vanish when many are side by side. Blinking that the game does on purpose stays.
+- Full screen, keyboard and gamepad settings, and a quick save.
+
+The middle of the picture is drawn as before. With `aspect = original`, `steady = no` and
+`all_sprites = no` in `super-star.ini` you get the picture and timing of the console.
 
 ## Building
 
-Put the ROM (`.sfc`, SHA-1 `cca1e67fa230bf4f60154f5ea55d06568229dc5d`) into this folder. With MSYS2 UCRT64:
+You need [MSYS2](https://www.msys2.org/) with these packages, in its UCRT64 shell:
 
 ```sh
-cmake -B build/cmake -G Ninja -DWIN32_GUI=OFF && cmake --build build/cmake
-build/cmake/super-star.exe
+pacman -S mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,sdl2-compat,python,python-yaml,python-numpy}
 ```
 
-The ROM becomes part of the exe, and `gen/` is made from it, so none of them may be passed on.
+Put the ROM into this folder, under any name that ends in `.sfc` or `.smc`. Only this version works, because every address in the
+code belongs to it:
 
-## How it works
+| | |
+|---|---|
+| Version | *Kirby Super Star (USA)* |
+| Size | 4,194,304 bytes, without a copier header |
+| SHA-1 | `cca1e67fa230bf4f60154f5ea55d06568229dc5d` |
 
-`tools/disasm.py` finds the code, with the help of `config/super-star.yaml` and of
-`tests/coverage.txt` (addresses that ran in the interpreter). `tools/recomp.py` turns it into C in
-`gen/`. That takes exactly the same time as the interpreter (`runtime/sa1.c`), so both can be
-compared frame by frame, and save states fit both. `runtime/native.h` explains how calls work.
-Code that was not found runs in the interpreter: `--misses FILE` lists it, `--interp` interprets everything.
+```sh
+cmake -B build/release -G Ninja
+cmake --build build/release
+```
+
+The game is `build/release/super-star.exe`. It is a single file that needs nothing else. The first build takes
+about two minutes on a PC with 16 threads.
 
 ## Playing
 
-Arrows, X = B (jump), Z = Y (inhale), S = A (helper), A = X, Q/W = L/R, Return = Start,
-Backspace = Select. F5/F7 save and load the state, F11 full screen. Keys, volume and the
-second player's keys are in `super-star.ini` beside the exe; gamepads work without setup.
+| | Keyboard | Gamepad (Xbox names) |
+|---|---|---|
+| Move | Arrow keys | D-pad, left stick |
+| B: jump | X | A |
+| Y: inhale, use the ability | Z | X |
+| A: make a helper | S | B |
+| X | A | Y |
+| L, R | Q, W | Shoulder buttons |
+| Start | Enter | Start |
+| Select | Right Shift, Backspace | Back |
+| Full screen | F11, Alt+Enter | |
+| Quick save, load | F5, F7 | |
+| Quit | Esc | |
 
-`aspect = window` there fills the window, `original` gives the picture of the console, and `16:9` or any other ratio
-keeps that shape. With a wider picture enemies start to move earlier, as they are seen earlier.
+The first start writes `super-star.ini` next to the exe, with all settings explained: keys, picture shape, volume. The
+second player uses a second gamepad, or keys that you choose there. The game saves by itself, into `super-star.srm`.
 
-`steady = no` and `all_sprites = no` there bring back the slowdown and the missing sprites of the
-console, `--original` does both and gives the original width. The checks against Mesen need that, and replays fit only the way they were recorded.
+## Known flaws
 
-## Checks
+- In a few rooms the added scenery does not fit everywhere. The most visible case is the forests, where the leaves of
+  different trees can meet in a straight line.
+- In the rooms that explain the abilities, a strip of 4 pixels at the right edge of the original picture is empty.
+- The clouds in the fight against Dyna Blade vanish where the old picture ended.
+- In Samurai Kirby, the portraits that slide in end inside of the picture.
+- When the window becomes wider within a room, enemies that are then in sight come only after Kirby has moved on.
 
-```sh
-python tools/cputest.py       # the processor cores and the recompiled instructions against SingleStepTests
-python tools/regress.py       # recompiled against interpreted, every frame of tests/cases.yaml
-python tools/regress.py --coverage                  # the same, and adds what ran to tests/coverage.txt
-python tools/reference.py     # memory and pictures against Mesen 2, see docs/reference.md
-python tools/explore.py START.state FRAME FOLDER    # plays by itself and looks for new rooms
-python tools/explore.py ... --diff                  # and compares recompiled with interpreted, adds coverage
-python tools/visit.py                               # the same directly in every room, with any ability
-python tools/visit.py --menus 50                    # in the menus; --exit 4: endings; --map 24: Dyna Blade's map
-python tools/visit.py 6 --weak --two                # bosses that need one hit only, with two players
-python tools/visit.py --steady                      # without the slowdown of the console
-python tools/visit.py --wide 398                    # with a wide picture: is its middle the original one? does anything
-                                                    # appear or vanish suddenly beside it (tools/appear.py)?
-python tools/seams.py                               # wide: do the sides stand still, or end in hard edges? also: seams.py 8 0.3.2
-python tools/ends.py                                # what tools/scenery.py added: is anything cut in half?
-build/cmake/super-star.exe --headless --frames 28000 --stats FILE   # late pictures, crowded lines
-python tools/disasm.py [--list ADDRESS]             # what was found, or one function
-build/cmake/super-star.exe --headless --replay tests/replays/green_greens.txt --frames 18900 --poke 737C=46 --shots FOLDER 600
-```
+Found something else? Please open an issue with a screenshot.
 
-The sound processor and DSP in `runtime/apu` come from LakeSnes (MIT, see `LICENSE.txt` there).
+## How it works
+
+The console has two main processors: the S-CPU inside of it, and the SA-1 in the cartridge, which runs nearly the whole game.
+
+1. `tools/disasm.py` finds the code of the SA-1 in the ROM. `config/super-star.yaml` tells it what it cannot find out by
+   itself, and `tests/coverage.txt` lists what only turned up while the game was running.
+2. `tools/recomp.py` translates that code into C (`gen/`, never committed). It takes exactly as long as on the original
+   processor, so it can be compared with an interpreter, picture by picture.
+3. `runtime/` is the machine around it: picture, sound, input, saving, and an interpreter for the small program of the
+   S-CPU. SA-1 code that was never translated would run in an interpreter as well.
+4. `runtime/wide.c` draws the wide picture from the game's own maps, and `runtime/grow.c` continues menus, titles and endings.
+5. `tools/scenery.py` makes the scenery beside small rooms while building, and `tools/walls.py` the walls behind framed text.
+
+[`docs/notes.md`](docs/notes.md) has what was found out about the game, and [`docs/checks.md`](docs/checks.md) how all of
+this is tested.
+
+## State
+
+| Part | State |
+|---|---|
+| Playable game, widescreen, no slowdown, no flicker | done |
+| Maps, graphics, texts and music as files that can be edited | not started |
+| Readable C in place of the generated code | not started |
+
+There are similar projects for NES games: [MetaFight](https://github.com/abdoOmar01/meta-fight-decomp),
+[MOTHER](https://github.com/abdoOmar01/maternal-decomp), [Kirby's Adventure](https://github.com/abdoOmar01/star-rod-decomp) and
+[Mega Man](https://github.com/abdoOmar01/mega-man-decomp).
+
+## Legal
+
+This is a fan project for study and for playing a game you own. It is not connected with Nintendo or HAL Laboratory.
+*Kirby Super Star* and everything in it belong to them. The sound processor and DSP in `runtime/apu` come from
+LakeSnes (MIT, see [`LICENSE.txt`](runtime/apu/LICENSE.txt) there).

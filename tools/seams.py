@@ -22,7 +22,11 @@ import shutil
 import subprocess
 import sys
 import time
-import numpy as np
+
+# NumPy reserves memory for each thread it may use, up to 2 GB in every process of the pool. It needs only one.
+for name in "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS":
+    os.environ.setdefault(name, "1")
+import numpy as np  # noqa: E402
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
