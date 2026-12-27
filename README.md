@@ -10,7 +10,7 @@ NES projects have: widescreen, a steady 60 FPS, no flicker, and readable C.
 |---|---|
 | ![Spring Breeze: Kirby and a helper in front of the tree Whispy Woods](docs/screenshots/whispy_woods.png) | ![Dyna Blade: a sword fight in front of colorful houses and mountains](docs/screenshots/dyna_blade.png) |
 | ![Gourmet Race: Kirby and King Dedede start to run](docs/screenshots/gourmet_race.png) | ![The Great Cave Offensive: Kirby above the entrance of the cave](docs/screenshots/great_cave.png) |
-| ![Revenge of Meta Knight: a forest at sunset, with a message of the crew below](docs/screenshots/meta_knight.png) | ![Milky Way Wishes: the planet Floria](docs/screenshots/milky_way.png) |
+| ![Revenge of Meta Knight: inside the Halberd, with a guard behind a row of star blocks](docs/screenshots/meta_knight.png) | ![Milky Way Wishes: the planet Floria](docs/screenshots/milky_way.png) |
 | ![Megaton Punch: the hall full of spectators](docs/screenshots/megaton_punch.png) | ![The Arena: Kirby before a fight](docs/screenshots/arena.png) |
 
 The first picture is as wide as it gets, the others are 16:9. The console shows 256 of their 598 and 398 columns.

@@ -36,6 +36,14 @@ CHOICES = 48
 VARIANTS, MOST_VARIANTS = 6, 40         # that are tried for each side of a room; the most if there still are flaws,
 MOST_ROWS = 1200                        # but not more than so many rows in all
 PIECES = 12             # so many places in the maps are tried after that
+# Corrected by hand, where nothing in the game goes with the edge of the room. Address of the room: [(row, first of the 16
+# added columns, blocks)]
+BY_HAND = {
+    0xF1D39A: [(9, 0, [0x1A3, 0x1A1, 0x1A3, 0x1A1, 0x1A3, 0x19B, 0x19B, 0x244]),        # Bubbly Clouds: ground for the tree
+               (10, 0, [0x1A1, 0x1A3, 0x1A1, 0x1A3, 0x1A1, 0x19A, 0x19A, 0x19A]),
+               (11, 0, [0x232] * 8)],
+    0xF09193: [(21, 0, [0x001] * 8)],                                                   # the first room of the cave: even ground
+}
 NONE = -1               # in canvases: not in a room
 REVERSED = [int("{:08b}".format(i)[::-1], 2) for i in range(256)]
 
@@ -473,7 +481,11 @@ def main():
     with concurrent.futures.ProcessPoolExecutor(min(12, os.cpu_count() or 1)) as pool:
         far = pool.map(grow_background, sorted({(r.far, r.far_graphics) for r in map(Room, sorted({r[3] for r in rooms.rooms()})) if r.far in NO_REPEAT}))
         grown = {(a, side): m for part in pool.map(grow_rooms, work, chunksize=1) for a, side, m in part}
-        out += [(a, r.h, np.concatenate([grown[same[a], "left"], grown[same[a], "right"]], 1)) for a, r in small.items()]
+        for a, r in small.items():
+            m = np.concatenate([grown[same[a], "left"], grown[same[a], "right"]], 1)
+            for y, x, blocks in BY_HAND.get(a, ()):
+                m[y, x:x + len(blocks)] = blocks
+            out.append((a, r.h, m))
         out += far
     out += walls.walls(unpack)
     out.sort(key=lambda t: t[0])
