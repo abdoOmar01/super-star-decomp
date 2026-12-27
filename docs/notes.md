@@ -66,7 +66,7 @@ there is a picture again. The sound program does not see that time; when two com
 of it, it runs up to 8 ms ahead to read the first (`apu_let_read()`).
 
 The demonstrations count steps, not pictures, so they stay in time: Kirby's way is the same in 19 of 20, and
-differs a little in one of Revenge of Meta Knight, where the messages count pictures.
+differs a little in one of Revenge of Meta Knight (why is not known; maybe the messages there count pictures).
 
 ## Sprites
 
