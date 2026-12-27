@@ -84,6 +84,52 @@ abilities, 9 and 10 pictures for other scenes.
 The explanations are not meant to be played: Start in stages 1 and 2 of game 8 crashes, as the table of pause
 screens (`$CF:9CCD`) holds 0 for them.
 
+### The room in memory
+
+| Address | What |
+|---|---|
+| `$7F:0000` | layer 1 as blocks of 3x3 tiles; length of a row in `$3753` |
+| `$7F:3000` | the tiles of the blocks, `$5A0` bytes for each of the 9 places |
+| `$7E:8000` | layer 2 as tiles, `$333A` x `$333C` of them, repeated |
+| `$3037`, `$303D` | the camera, x and y |
+| `$304F-$3059` | scrolling of the layers, copied to the console with the picture |
+| `$3061`, `$3063-$3066` | mode and maps of the layers, the same |
+
+Some pictures that belong to a room are not made from its map: some fights, for example against Dyna Blade
+(1.4.2, 3.0.55, 4.3.6, 5.4.8, 5.8.2, 6.0.8, 6.0.9, 6.0.13, 6.0.21) and the map 4.2.7.
+
+## The wide picture
+
+The middle comes from the same memory as before and is the original picture; only the sides are new. The game's
+camera does not know about them. Most of it is in `runtime/wide.c`:
+
+- **Rooms**: the sides come from the maps above, if those agree with the video memory (at most 142 of 570 tiles may
+  differ). The picture stops at the end of the room, so Kirby is farther from the middle there.
+- **Rooms that are too small** (113 of 284 are one old screen wide) go on with scenery that `tools/scenery.py` makes
+  while building, from the way the room's own blocks stand beside each other. Doors, ladders and the like are
+  avoided. It is only a picture.
+- **Everything else**, such as menus, titles, maps, endings and the fights above, is continued while
+  playing by `runtime/grow.c`; the rules are at its top, and a table there has what they would get wrong.
+- **The status bar** stays in the middle, `runtime/bars.c` continues its frame.
+- **Sprites** are collected from the game's own lists before it cuts them off (hooks in `config/super-star.yaml`), with
+  their full position. What has its place on the screen, such as text, is in the middle of the wide picture.
+- **Enemies** come and go at the edges of the wide picture: the hooks change the limits at `$01:925E-93F3`,
+  `$00:AAF0`, `$00:AB33`, `$00:E7E7` and some others. Bosses keep theirs, and so do the demonstrations, which
+  would take another course.
+
+What was measured in all rooms with 398 and 598 pixels, against 256:
+
+- Pictures are not late more often: 4.1 to 4.6 %, and 4.3 %.
+- The 20 places for enemies are not full more often: in 2 to 16 of 319 attempts, and in 11. An enemy may then be missing,
+  as on the console.
+- What appears suddenly beside the middle are the stars around doors, shots, explosions, and what was already there and
+  blinks. The clouds in the fight against Dyna Blade vanish where the old picture ended.
+
+Known imperfections: arches that look like doors in the scenery of 3.0.79, 3.0.80 and 1.3.9; star blocks at the outer edges
+of 3.0.66; a dark strip at the lower left of 3.1.0; the portraits that slide in in Samurai Kirby end inside of the
+picture; a second faint glow beside the sun in the ending of Revenge of Meta Knight; patterns in mirrors beside some text windows.
+If the window becomes wider within a room, enemies that are then in sight come only after Kirby has moved on.
+
 ## Abilities
 
 0 none, 1-19 those that also make a helper, 21 Sleep, 22 and 23 those that are used once; 20 is none.

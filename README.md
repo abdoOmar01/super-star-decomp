@@ -4,11 +4,12 @@ An unofficial decompilation: a Windows program built from your own ROM of *Kirby
 The game belongs to Nintendo and HAL Laboratory, who have nothing to do with this project; no ROM is included. The goal is what the
 NES projects have: widescreen, a steady 60 FPS, no flicker, and readable C.
 
-**State: milestone 4 of 6.** The game's code on the SA-1 is recompiled to C. In random play through
+**State: milestone 5 of 6.** The game's code on the SA-1 is recompiled to C. In random play through
 all rooms, menus, bosses and endings, nothing of it was left to the interpreter; should something be missing, it is
 interpreted. The S-CPU is always interpreted. The game no longer slows down when
-much happens at once, and sprites do not vanish when many are side by side. The picture is the original 256x224, no
-widescreen yet.
+much happens at once, and sprites do not vanish when many are side by side. The picture fills a window of any shape up
+to 8:3: rooms, backgrounds and enemies go on to both sides, and menus, titles and endings are continued.
+Still to come: readable C and editable assets.
 
 ## Building
 
@@ -35,8 +36,11 @@ Arrows, X = B (jump), Z = Y (inhale), S = A (helper), A = X, Q/W = L/R, Return =
 Backspace = Select. F5/F7 save and load the state, F11 full screen. Keys, volume and the
 second player's keys are in `super-star.ini` beside the exe; gamepads work without setup.
 
+`aspect = window` there fills the window, `original` gives the picture of the console, and `16:9` or any other ratio
+keeps that shape. With a wider picture enemies start to move earlier, as they are seen earlier.
+
 `steady = no` and `all_sprites = no` there bring back the slowdown and the missing sprites of the
-console, `--original` does both. The checks against Mesen need that, and replays fit only the way they were recorded.
+console, `--original` does both and gives the original width. The checks against Mesen need that, and replays fit only the way they were recorded.
 
 ## Checks
 
@@ -51,6 +55,8 @@ python tools/visit.py                               # the same directly in every
 python tools/visit.py --menus 50                    # in the menus; --exit 4: endings; --map 24: Dyna Blade's map
 python tools/visit.py 6 --weak --two                # bosses that need one hit only, with two players
 python tools/visit.py --steady                      # without the slowdown of the console
+python tools/visit.py --wide 398                    # with a wide picture: is its middle the original one? does anything
+                                                    # appear or vanish suddenly beside it (tools/appear.py)?
 build/cmake/super-star.exe --headless --frames 28000 --stats FILE   # late pictures, crowded lines
 python tools/disasm.py [--list ADDRESS]             # what was found, or one function
 build/cmake/super-star.exe --headless --replay tests/replays/green_greens.txt --frames 18900 --poke 737C=46 --shots FOLDER 600
