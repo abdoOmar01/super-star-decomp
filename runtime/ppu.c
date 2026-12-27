@@ -300,8 +300,24 @@ static const uint8_t obj_sizes[8][2][2] = {
     {{8, 8}, {16, 16}}, {{8, 8}, {32, 32}}, {{8, 8}, {64, 64}}, {{16, 16}, {32, 32}},
     {{16, 16}, {64, 64}}, {{32, 32}, {64, 64}}, {{16, 32}, {32, 64}}, {{16, 32}, {32, 32}}};
 
+int counting_sprites, most_sprites, most_tiles;      /* wanted on one line of this picture */
+static void count_sprites(const ppu_regs_t *r, int row) {
+    const uint8_t (*sizes)[2] = obj_sizes[r->obsel >> 5];
+    int count = 0, tiles = 0;
+    for (int n = 0; n < 128; n++) {
+        int bits = oam[512 + (n >> 2)] >> (n & 3) * 2, x = oam[n * 4] - (bits & 1) * 256;
+        const uint8_t *size = sizes[bits >> 1 & 1];
+        if (((row - oam[n * 4 + 1]) & 255) >= size[1] || (x <= -size[0] && x != -256)) continue;
+        count++;
+        for (int t = 0; t < size[0]; t += 8) if (x + t > -8 && x + t < PIC_W) tiles++;
+    }
+    if (count > most_sprites) most_sprites = count;
+    if (tiles > most_tiles) most_tiles = tiles;
+}
+
+int all_sprites;                        /* no limit of 32, and 34 tiles, on a line */
 static void draw_sprites(line_t *l, const ppu_regs_t *r, int row, const uint8_t *depths) {
-    struct { int16_t x; uint8_t w, h, line, tile, attr; } found[32];
+    struct { int16_t x; uint8_t w, h, line, tile, attr; } found[128];
     static uint8_t color[PIC_W], priority[PIC_W];
     int count = 0, tiles = 0, first = PIC_W, end = 0;   /* the part of the line with sprites */
     const uint8_t (*sizes)[2] = obj_sizes[r->obsel >> 5];
@@ -314,7 +330,7 @@ static void draw_sprites(line_t *l, const ppu_regs_t *r, int row, const uint8_t 
         int bits = oam[512 + (n >> 2)] >> (n & 3) * 2, x = o[0] - (bits & 1) * 256;
         const uint8_t *size = sizes[bits >> 1 & 1];
         if (line >= size[1] || (x <= -size[0] && x != -256)) continue;
-        if (count == 32) { io.over |= 0x40; break; }
+        if (count == 32) { io.over |= 0x40; if (!all_sprites) break; }
         found[count].x = x; found[count].w = size[0]; found[count].h = size[1];
         found[count].line = line; found[count].tile = o[2]; found[count++].attr = o[3];
         if (x < first) first = x;
@@ -334,7 +350,7 @@ static void draw_sprites(line_t *l, const ppu_regs_t *r, int row, const uint8_t 
         for (int t = 0; t < w / 8; t++) {
             int left = x + t * 8;
             if (left <= -8 || left >= PIC_W) continue;
-            if (tiles++ == 34) { io.over |= 0x80; count = 0; break; }
+            if (tiles++ == 34) { io.over |= 0x80; if (!all_sprites) { count = 0; break; } }
             int column = ((attr & 0x40 ? w / 8 - 1 - t : t) + found[count].tile) & 15;
             int a = base + (top << 4 | column) * 16 + (line & 7);
             uint16_t p = vram[a & 0x7FFF], q = vram[(a + 8) & 0x7FFF];
@@ -435,6 +451,7 @@ static void render(const ppu_regs_t *r, int row, int x0, int x1, uint32_t *out) 
 }
 
 void ppu_draw_line(int row) {
-    if (row == 0) io.over = 0;
+    if (row == 0) io.over = most_sprites = most_tiles = 0;
+    if (counting_sprites && !(ppu.inidisp & 0x80) && (ppu.tm | ppu.ts) & 16) count_sprites(&ppu, row);
     render(&ppu, row, 0, PIC_W, framebuffer + row * PIC_W);
 }

@@ -19,6 +19,11 @@ static const char default_ini[] =
     "# 0 to 100\n"
     "volume = 100\n"
     "\n"
+    "# The game does not slow down when much happens at once (no: as on the console)\n"
+    "steady = yes\n"
+    "# Sprites do not flicker or vanish when many are side by side (no: as on the console)\n"
+    "all_sprites = yes\n"
+    "\n"
     "# Keyboard: up to 4 keys per button, separated by commas. Names as printed on a\n"
     "# US keyboard: A, 1, Space, Return, Left Shift, Up, Keypad 0, ...\n"
     "key.b      = X\n"
@@ -101,10 +106,12 @@ static int bindings(char *v, int is_key, int out[MAX_BINDINGS]) {
 static int set(const char *name, char *v) {
     if (!strcmp(name, "scale")) return number(v, 1, 20, &settings.scale);
     if (!strcmp(name, "volume")) return number(v, 0, 100, &settings.volume);
-    if (!strcmp(name, "fullscreen")) {
+    int *option = !strcmp(name, "fullscreen") ? &settings.fullscreen : !strcmp(name, "steady") ? &settings.steady :
+                  !strcmp(name, "all_sprites") ? &settings.all_sprites : NULL;
+    if (option) {
         int yes = !SDL_strcasecmp(v, "yes") || !SDL_strcasecmp(v, "true") || !strcmp(v, "1");
         int no = !SDL_strcasecmp(v, "no") || !SDL_strcasecmp(v, "false") || !strcmp(v, "0");
-        if (yes || no) settings.fullscreen = yes;
+        if (yes || no) *option = yes;
         return yes || no;
     }
     for (int i = 0; i < BUTTONS; i++) {

@@ -4,10 +4,11 @@ An unofficial decompilation: a Windows program built from your own ROM of *Kirby
 The game belongs to Nintendo and HAL Laboratory, who have nothing to do with this project; no ROM is included. The goal is what the
 NES projects have: widescreen, a steady 60 FPS, no flicker, and readable C.
 
-**State: milestone 3 of 6.** The game's code on the SA-1 is recompiled to C. In random play through
+**State: milestone 4 of 6.** The game's code on the SA-1 is recompiled to C. In random play through
 all rooms, menus, bosses and endings, nothing of it was left to the interpreter; should something be missing, it is
-interpreted. The S-CPU is always interpreted. The picture is the original 256x224. No
-widescreen yet, and slowdown and flicker are still those of the original.
+interpreted. The S-CPU is always interpreted. The game no longer slows down when
+much happens at once, and sprites do not vanish when many are side by side. The picture is the original 256x224, no
+widescreen yet.
 
 ## Building
 
@@ -34,6 +35,9 @@ Arrows, X = B (jump), Z = Y (inhale), S = A (helper), A = X, Q/W = L/R, Return =
 Backspace = Select. F5/F7 save and load the state, F11 full screen. Keys, volume and the
 second player's keys are in `super-star.ini` beside the exe; gamepads work without setup.
 
+`steady = no` and `all_sprites = no` there bring back the slowdown and the missing sprites of the
+console, `--original` does both. The checks against Mesen need that, and replays fit only the way they were recorded.
+
 ## Checks
 
 ```sh
@@ -46,6 +50,8 @@ python tools/explore.py ... --diff                  # and compares recompiled wi
 python tools/visit.py                               # the same directly in every room, with any ability
 python tools/visit.py --menus 50                    # in the menus; --exit 4: endings; --map 24: Dyna Blade's map
 python tools/visit.py 6 --weak --two                # bosses that need one hit only, with two players
+python tools/visit.py --steady                      # without the slowdown of the console
+build/cmake/super-star.exe --headless --frames 28000 --stats FILE   # late pictures, crowded lines
 python tools/disasm.py [--list ADDRESS]             # what was found, or one function
 build/cmake/super-star.exe --headless --replay tests/replays/green_greens.txt --frames 18900 --poke 737C=46 --shots FOLDER 600
 ```

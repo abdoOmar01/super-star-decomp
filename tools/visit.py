@@ -1,7 +1,7 @@
 """Goes into rooms of the game directly, plays there at random, and compares the recompiled game
 with the interpreted one: memory, time and picture of every frame.
 
-    python tools/visit.py [GAME[.STAGE[.ROOM]] ...] [--exit KIND] [--frames N] [--seed N] [--two] [--weak] [--jobs N] [--coverage] [--pictures DIR]
+    python tools/visit.py [GAME[.STAGE[.ROOM]] ...] [--exit KIND] [--frames N] [--seed N] [--two] [--weak] [--steady] [--jobs N] [--coverage] [--pictures DIR]
     python tools/visit.py --menus NUMBER | --map NUMBER ...
 
 --exit leaves the first room of every stage soon after the start. KIND: 0 room again, 1 map, 2 game over,
@@ -11,8 +11,8 @@ with everything unlocked.
 
 Without a place: all rooms. Every attempt begins in front of the first stage of Spring Breeze, where the
 place is overwritten. Kirby gets a random ability and helper. --two: a second player joins in and plays, too.
---weak: one hit is enough for every enemy, so bosses get beaten, too. --coverage adds what ran to
-tests/coverage.txt. Tells which code was interpreted because it was not known.
+--weak: one hit is enough for every enemy, so bosses get beaten, too. --steady: without the slowdown of
+the console. --coverage adds what ran to tests/coverage.txt. Tells which code was interpreted because it was not known.
 """
 import argparse
 import collections
@@ -106,7 +106,7 @@ def compare(base, place, end, options, args):
         for at in range(0x18, 0x28, 2):
             options = options + ["--poke", "%X=1@%d-%d" % (0x77CE + at, end - args.frames + 200, end)]
             options += ["--poke", "%X=0@%d-%d" % (0x77CF + at, end - args.frames + 200, end)]
-    options = [regress.EXE, "--headless", "--frames", str(end)] + options
+    options = [regress.EXE, "--headless", "--frames", str(end)] + ([] if args.steady else ["--original"]) + options
     c = ["--ramlog", base + ".c", "--misses", base + ".misses", "--watch", ",".join((explore.ROOM, "32EA", "32EE", "7390", "739C")), base + ".log"]
     if args.pictures:
         c += ["--shot", str(SHOWN + 100 if len(place) == 3 and args.exit is None else end - 1), os.path.join(args.pictures, os.path.basename(base) + ".bmp")]
@@ -191,6 +191,7 @@ def main():
     ap.add_argument("--map", type=int, default=0)
     ap.add_argument("--two", action="store_true")
     ap.add_argument("--weak", action="store_true")
+    ap.add_argument("--steady", action="store_true")
     ap.add_argument("--coverage", action="store_true")
     ap.add_argument("--pictures")
     args = ap.parse_args()

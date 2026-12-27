@@ -30,6 +30,7 @@ static const uint8_t boot_rom[0x40] = {
 #define OUT_MAX 8192            /* stereo pairs */
 static int16_t out[OUT_MAX][2];
 static int out_count;
+uint8_t apu_unread[4];                  /* commands the sound program has not looked at */
 static int16_t history[4][2];
 static double phase;
 
@@ -90,7 +91,8 @@ static uint8_t spc_get(void *unused, uint16_t a) {
     case 0xF0: case 0xF1: case 0xFA: case 0xFB: case 0xFC: return 0;
     case 0xF2: return apu.dsp_address;
     case 0xF3: return dsp_read(dsp, apu.dsp_address & 0x7F);
-    case 0xF4: case 0xF5: case 0xF6: case 0xF7: case 0xF8: case 0xF9: return apu.in[a - 0xF4];
+    case 0xF4: case 0xF5: case 0xF6: case 0xF7: apu_unread[a - 0xF4] = 0;     /* fallthrough */
+    case 0xF8: case 0xF9: return apu.in[a - 0xF4];
     case 0xFD: case 0xFE: case 0xFF: {
         uint8_t v = apu.timer[a - 0xFD].counter;
         apu.timer[a - 0xFD].counter = 0;
@@ -167,7 +169,17 @@ void apu_catchup(uint64_t to) {
 }
 
 uint8_t apu_read(int port) { return apu.out[port & 3]; }
-void apu_write(int port, uint8_t v) { apu.in[port & 3] = v; }
+void apu_write(int port, uint8_t v) {
+    if (apu.in[port & 3] != v) apu_unread[port & 3] = 1;
+    apu.in[port & 3] = v;
+}
+
+/* After a picture was held, commands can follow each other faster than the sound program looks for
+ * them. Then it runs ahead until it has seen the last one, and later waits for the rest to catch up. */
+void apu_let_read(int port, uint64_t now) {
+    uint64_t most = now + MASTER_HZ / 125;
+    while (apu_unread[port & 3] && apu_time < most) apu_catchup(apu_time + 1000);
+}
 
 size_t apu_state(uint8_t *buf, int save) {
     size_t o = 0;

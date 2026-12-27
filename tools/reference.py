@@ -75,7 +75,7 @@ def main():
         shutil.copytree(MESEN, home, ignore=shutil.ignore_patterns("Saves", "Debugger", "SaveStates"))
     start = time.time()
     exe = os.path.join(ROOT, "build", "cmake", "super-star.exe")
-    ours = subprocess.Popen([exe, "--headless", "--replay", args.replay, "--frames", str(args.frames),
+    ours = subprocess.Popen([exe, "--headless", "--original", "--replay", args.replay, "--frames", str(args.frames),
                              "--shots-from", str(args.first - SEARCH), "--compare", base + ".ours", str(args.every)])
     failed = 0
     if not known:

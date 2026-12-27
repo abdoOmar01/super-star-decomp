@@ -47,6 +47,34 @@ A stage ends when `$7392` is set; `$7394` tells how: 0 through a door into room 
 On Dyna Blade's map `$7392` = 1 enters stage `$32EE`; 5 and 6 are the trials (mode 13). `$7392` < 0 is the enemy
 that walks there (mode 14).
 
+## Late pictures
+
+One step of the game is `$00:BCDE`. When it is done, `$00:8A06` counts up `$309F`, sets `$3010` to 0 and waits
+until the handler of the vertical blank (`$00:81B1`) has changed that. The handler copies the new picture only
+if `$309F` is not 0. So at that moment:
+
+| `$309F` | `$3010` | |
+|---|---|---|
+| not 0 | | there is a new picture |
+| 0 | 0 | none, but the game waits for the blank, for example to copy graphics (`$00:89F7`) |
+| 0 | not 0 | the step is not done: **late**, the old picture stays and the game is slower |
+
+On the console 4 % of the pictures in stages are late, and 8 % in the demonstrations; most are single ones, the
+long rows are loading. `hold()` in `runtime/scpu.c` then keeps line 224 for up to two pictures' time, in which both
+processors go on and everything else stands still. If that is not enough, it is loading, and gets no more until
+there is a picture again. The sound program does not see that time; when two commands come too close together because
+of it, it runs up to 8 ms ahead to read the first (`apu_let_read()`).
+
+The demonstrations count steps, not pictures, so they stay in time: Kirby's way is the same in 19 of 20, and
+differs a little in one of Revenge of Meta Knight, where the messages count pictures.
+
+## Sprites
+
+The list is built at `$30A4` up to `$32A3`, `$3021` is its end; what comes after 128 is left out. That happened in 4 of
+28,000 pictures. Lines had up to 63 tiles, where the console draws 34, those of the last sprites in the list first.
+
+The title flashes green in every second picture before the logo stands still. That is so in Mesen, too.
+
 ## Rooms
 
 All rooms are listed at `$FF:000C` (`tools/rooms.py`): 319 in 11 games. 0 Spring Breeze, 1 Dyna Blade, 2 Gourmet Race,

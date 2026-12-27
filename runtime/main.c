@@ -457,6 +457,8 @@ static FILE *open_output(const char *path, const char *mode) {
     return f;
 }
 
+static FILE *stats_f;
+static int opt_original;
 static uint8_t *place_of(uint32_t a) {      /* memory as the S-CPU sees it */
     if (a >= 0x7E0000 && a < 0x800000) return wram + (a & 0x1FFFF);
     if (a >= 0x3000 && a < 0x3800) return iram + (a & 0x7FF);
@@ -478,6 +480,7 @@ void frame_complete(void) {
         fwrite(bwram, 1, sizeof bwram, compare_f);
         fwrite(framebuffer, 1, sizeof framebuffer, compare_f);
     }
+    if (stats_f) fprintf(stats_f, "%ld %d %d %d %d %d\n", frame_no, bwram[0x1390], picture_state(), most_sprites, most_tiles, (iram[0x21] | iram[0x22] << 8));
     if (watch_f) {
         fprintf(watch_f, "%ld", frame_no);
         for (int i = 0; i < nwatched; i++) fprintf(watch_f, " %d", *place_of(watched[i]) | *place_of(watched[i] + 1) << 8);
@@ -547,6 +550,8 @@ static void usage(void) {
             "  --compare FILE K    memory of the SA-1 and pictures up to 4 frames around every K-th, for tools/reference.py\n"
             "  --trace-scpu FROM-TO FILE  every instruction of the S-CPU in these frames\n"
             "  --watch ADDR,... FILE  per frame: the 16-bit values there\n"
+            "  --original          with the slowdown and the missing sprites of the console\n"
+            "  --stats FILE        per frame: mode, picture new (1), late (0) or none meant (2), most sprites and tiles on a line\n"
             "  --interp            interpret everything instead of using the recompiled code\n"
             "  --coverage FILE     what ran, for tools/disasm.py (with --interp)\n"
             "  --misses FILE       where recompiled code was missing\n"
@@ -590,8 +595,10 @@ int main(int argc, char **argv) {
             watch_f = open_output(argv[++i], "w");
         }
         else if (IS("--interp", 0)) opt_interp = 1;
+        else if (IS("--original", 0)) opt_original = 1;
         else if (IS("--coverage", 1)) { opt_coverage = argv[++i]; opt_interp = 1; coverage_init(); }
         else if (IS("--misses", 1)) { opt_misses = argv[++i]; misses_init(); }
+        else if (IS("--stats", 1)) { stats_f = open_output(argv[++i], "w"); counting_sprites = 1; }
         else if (IS("--dump", 1)) opt_dump_file = argv[++i];
         else if (IS("--pace-log", 1)) pace_log = open_output(argv[++i], "w");
         else if (IS("--save-at", 2)) { opt_save_at = atol(argv[++i]); opt_save_file = argv[++i]; }
@@ -611,6 +618,7 @@ int main(int argc, char **argv) {
 
     SDL_SetMainReady();
     settings.volume = 100;
+    settings.steady = settings.all_sprites = 1;
     if (opt_headless) SDL_Init(0);
     else {
         use_real_pixels();
@@ -626,6 +634,8 @@ int main(int argc, char **argv) {
         if (audio_dev) SDL_PauseAudioDevice(audio_dev, 0);
         else fprintf(stderr, "no sound: %s\n", SDL_GetError());
     }
+    steady = settings.steady && !opt_original;
+    all_sprites = settings.all_sprites && !opt_original;
     apu_silent = opt_headless && !wav_f;
     sa1_reset();
     native_init();

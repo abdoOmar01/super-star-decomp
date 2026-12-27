@@ -38,6 +38,7 @@ typedef struct {
     uint8_t active, transfers;
 } dma_t;
 static dma_t dma[8];
+static struct { uint64_t clocks; int lines, loading, recent; } held;        /* the picture's end, see hold() */
 
 uint64_t scpu_time(void) { return clk; }
 int scan_line(void) { return io.line; }
@@ -129,13 +130,17 @@ static uint8_t register_read(uint16_t a) {
 
 static uint8_t b_bus_read(uint8_t a) {
     if (a < 0x40) return ppu_read(a);
-    if (a < 0x80) { apu_catchup(clk); return apu_read(a); }
+    if (a < 0x80) { apu_catchup(clk - held.clocks); return apu_read(a); }
     if (a == 0x80) { uint8_t v = wram[io.wram_port]; io.wram_port = (io.wram_port + 1) & 0x1FFFF; return v; }
     return io.bus;
 }
 static void b_bus_write(uint8_t a, uint8_t v) {
     if (a < 0x40) ppu_write(a, v);
-    else if (a < 0x80) { apu_catchup(clk); apu_write(a, v); }
+    else if (a < 0x80) {
+        apu_catchup(clk - held.clocks);
+        if (held.recent) apu_let_read(a, clk - held.clocks);
+        apu_write(a, v);
+    }
     else switch (a) {
     case 0x80: wram[io.wram_port] = v; io.wram_port = (io.wram_port + 1) & 0x1FFFF; break;
     case 0x81: io.wram_port = (io.wram_port & 0x1FF00) | v; break;
@@ -208,6 +213,24 @@ void scpu_write(uint32_t address, uint8_t v) {
 static void hdma_begin(void);
 static void hdma_line(void);
 
+/* On the console the old picture stays when the game has not finished a new one in time. Here the
+ * end of the picture waits for it instead, while both processors go on and all else stands still.
+ * When even that does not help, it is loading, and gets no more time until it has a picture again. */
+#define MOST_HELD (2 * LINES)
+int steady;
+/* 1 there is a new one ($309F, as the game's own handler looks at it), 0 it is late, 2 there is none, but the
+ * game waits for the end of the old one ($3010), for example to copy graphics */
+
+int picture_state(void) { return iram[0x9F] ? 1 : iram[0x10] ? 0 : 2; }
+
+static int hold(void) {
+    if (!steady || !(io.nmitimen & 0x80)) return 0;
+    if (picture_state() == 1) held.loading = 0;
+    if (picture_state() || held.loading || (iram[0x5F] & 0x80)) return 0;  /* or dark */
+    if (held.lines == MOST_HELD) { held.loading = 1; return 0; }
+    return 1;
+}
+
 static void events(void) {
     while (clk >= event_at) {
         if (io.irq_at <= event_at) {
@@ -215,12 +238,20 @@ static void events(void) {
             io.irq_at = NEVER;
         } else if (!io.in_hblank) {
             io.in_hblank = 1;
-            if (io.line >= 1 && io.line <= PIC_H) ppu_draw_line(io.line - 1);
-            if (io.line <= PIC_H) hdma_line();
+            if (io.line >= 1 && io.line <= PIC_H && !held.lines) ppu_draw_line(io.line - 1);
+            if (io.line <= PIC_H && !held.lines) hdma_line();
             clk += 40;                          /* the memory is refreshed */
         } else {
             io.in_hblank = 0;
             io.line_start += LINE_CLOCKS;
+            if (io.line == VBLANK_LINE - 1 && hold()) {
+                held.lines++;
+                held.recent = 3;
+                held.clocks += LINE_CLOCKS;
+                find_event();
+                continue;
+            }
+            held.lines = 0;
             if (++io.line == LINES) {
                 io.line = 0;
                 io.nmi_flag = 0;
@@ -228,7 +259,8 @@ static void events(void) {
             }
             if (io.line == VBLANK_LINE) {
                 ppu_vblank();
-                apu_catchup(clk);
+                apu_catchup(clk - held.clocks);
+                if (held.recent) held.recent--;
                 frame_complete();               /* and new buttons */
                 io.nmi_flag = 1;
                 if (io.nmitimen & 0x80) io.nmi_pending = 1;
@@ -379,6 +411,7 @@ void scpu_run(uint64_t until) {
 
 void scpu_reset(void) {
     memset(&io, 0, sizeof io);
+    memset(&held, 0, sizeof held);
     memset(dma, 0xFF, sizeof dma);
     for (int c = 0; c < 8; c++) dma[c].active = dma[c].transfers = 0;
     memset(wram, 0, sizeof wram);
@@ -392,6 +425,13 @@ void scpu_reset(void) {
     R.e = R.fi = R.fm = R.fx = 1;
     R.s = 0x1FF;
     R.pc = rom[0x7FFC] | rom[0x7FFD] << 8;
+}
+
+size_t held_state(uint8_t *buf, int save) {
+    size_t o = 0;
+    STATE_FIELD(buf, o, save, held);
+    STATE_FIELD(buf, o, save, apu_unread);
+    return o;
 }
 
 size_t scpu_state(uint8_t *buf, int save) {

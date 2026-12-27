@@ -14,6 +14,7 @@ static size_t all_state(uint8_t *buf, int save) {
     o += ppu_state(buf ? buf + o : NULL, save);
     o += apu_state(buf ? buf + o : NULL, save);
     o += io_state(buf ? buf + o : NULL, save);
+    o += held_state(buf ? buf + o : NULL, save);        /* the last one: older files end before it */
     return o;
 }
 
@@ -41,9 +42,10 @@ uint8_t *state_load_file(const char *path) {
     size_t n = state_size();
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    uint8_t *buf = malloc(n + 1);
+    uint8_t *buf = calloc(1, n + 1);
     size_t got = fread(buf, 1, n + 1, f);
     fclose(f);
+    if (got == n - held_state(NULL, 1)) got = n;
     if (got != n || memcmp(buf, MAGIC, 8)) { free(buf); return NULL; }
     return buf;
 }

@@ -27,8 +27,8 @@ JOBS = max(1, (os.cpu_count() or 3) - 2)
 
 
 def run(case, *options):
-    """case: dict with frames and maybe replay, poke, load"""
-    args = [EXE, "--headless", "--frames", str(case["frames"])]
+    """case: dict with frames and maybe replay, poke, load, and steady: without the slowdown of the console"""
+    args = [EXE, "--headless", "--frames", str(case["frames"])] + ([] if case.get("steady") else ["--original"])
     if case.get("replay"):
         args += ["--replay", os.path.join(ROOT, "tests", "replays", case["replay"])]
     for k in ("poke", "load"):

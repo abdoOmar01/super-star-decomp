@@ -56,6 +56,9 @@ enum { AT_ROM, AT_IRAM, AT_BWRAM, AT_OTHER };
 extern int bus_share[4];                /* how much of the time the S-CPU is at each, 256 = always */
 int scan_line(void);
 int scan_dot(void);
+int picture_state(void);                /* 0 = late */
+extern int steady;                      /* the end of a picture waits when the game is late */
+size_t held_state(uint8_t *buf, int save);
 
 /* ppu.c */
 #define PIC_W 256
@@ -63,6 +66,8 @@ int scan_dot(void);
 extern uint32_t framebuffer[PIC_W * PIC_H];
 void ppu_reset(void);
 void ppu_draw_line(int row);
+extern int all_sprites;                 /* no limit on a line */
+extern int counting_sprites, most_sprites, most_tiles;     /* for --stats */
 void ppu_vblank(void);
 uint8_t ppu_read(uint16_t a);
 void ppu_write(uint16_t a, uint8_t v);
@@ -75,6 +80,8 @@ void apu_reset(void);
 void apu_catchup(uint64_t to);
 uint8_t apu_read(int port);
 void apu_write(int port, uint8_t v);
+void apu_let_read(int port, uint64_t now);
+extern uint8_t apu_unread[4];
 int apu_take_samples(int16_t *out, int max);        /* stereo pairs */
 
 /* state.c */
