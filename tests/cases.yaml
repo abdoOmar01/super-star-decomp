@@ -1,4 +1,4 @@
 # Runs for tools/regress.py. replay: none = nobody touches the controller
-intro: {frames: 12000}
+intro: {frames: 28000}      # the title and all demonstrations once
 spring_breeze: {frames: 12000, replay: spring_breeze.txt}
 green_greens: {frames: 18900, replay: green_greens.txt, poke: "737C=46"}

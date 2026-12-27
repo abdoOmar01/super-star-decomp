@@ -7,6 +7,13 @@ entries: ["008BF4/3"]
 # add: what to add to each address.
 pointer_tables:
   - {at: "00BC9B", count: 17}           # modes of the game, chosen by $7390
+  - {at: "D0005B"}                      # enemies by their kind
+  - {at: "D00399"}
+  - {at: "D0134E"}
+
+# Kinds of objects: address, bank and flags of the code or script that runs them (tools/bytecode.py)
+object_tables:
+  - {at: "00B895", count: 229}
 
 # Routines that get the address of code: registers with address and bank.
 code_arguments:
@@ -15,9 +22,38 @@ code_arguments:
   "008C7C": AX
   "00E1B7": AX                          # an object gets another routine
   "00E80F": AX                          # ...another script
+  "00E705": AX
+  "00E74F": AX
+  "D02227": AX
+  "D02230": AX
+  "D0407A": AX
+  "03BDFA": YA
+  "03BE44": YA
 
-# Routines that take their return address because data, not code, stands behind the call.
-data_follows: ["D020EE", "D02155"]
+# Routines that get a script: registers, and whether it runs an object, or an animation.
+script_arguments:
+  "008F64": AY object
+  "008F35": AY object
+  "00937A": AX animation
+
+# Routines called by scripts that take bytes from it in their own way: how many
+script_reads:
+  "009EB4": 3
+  "009ED9": 3
+
+# Variables that get the address of code: in the bank of the code that sets them, or in bank 0.
+code_variables: {"633C": same, "679E": same, "7032": same, "70AC": same, "66AA": 0}
+
+# Routines with a table of addresses behind the call: what the object does in each case.
+# words: how many in the bank of the call, far: place of one more with 3 bytes
+tables_behind:
+  "D020EE": {words: 6, far: 12}
+  "D0F045": {words: 6, far: 12}
+  "D02155": {words: 4, far: 8}
+  "D3E6A3": {words: 4}
+
+# Other routines that take their return address because data, not code, stands behind the call.
+data_follows: []
 
 # Entries of the jump table at an instruction, where no comparison before it tells.
 table_sizes: {}

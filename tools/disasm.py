@@ -4,8 +4,8 @@ A place in the code is a node: (24-bit address, M * 2 + X), as the widths of the
 registers decide how long instructions are.
 
 * Functions begin at the entries in the config, at the targets of calls, in jump tables, at
-  constants given to routines that take the address of code, and where the interpreter saw
-  something jump (tests/coverage*.txt).
+  constants given to routines or variables that take the address of code, and where the interpreter
+  saw something jump (tests/coverage*.txt).
 * Each is followed through branches and jumps. On the way the analysis knows constants in
   A, X and Y and what lies on the stack, and so the widths after PLP.
 * Some routines take their own return address from the stack and keep it: they let the script of
@@ -25,6 +25,7 @@ import sys
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bytecode  # noqa: E402
 import m65816  # noqa: E402
 import rom  # noqa: E402
 
@@ -36,10 +37,11 @@ LEFT_OUT = {0xCB, 0xFB, 0x40}           # WAI, XCE, RTI: left to the interpreter
 def load_config():
     with open(CONFIG) as f:
         cfg = yaml.safe_load(f) or {}
-    for k in ("entries", "pointer_tables", "not_code", "data_follows"):
+    for k in ("entries", "pointer_tables", "not_code", "data_follows", "code_variables", "object_tables"):
         cfg[k] = cfg.get(k) or []
     cfg["data_follows"] = {int(str(a), 16) for a in cfg["data_follows"]}
-    for k in ("names", "code_arguments", "table_sizes", "hooks"):
+    cfg["code_variables"] = {int(str(a), 16): b for a, b in dict(cfg["code_variables"] or {}).items()}
+    for k in ("tables_behind", "script_arguments", "script_reads", "names", "code_arguments", "table_sizes", "hooks"):
         cfg[k] = {int(str(a), 16): v for a, v in (cfg.get(k) or {}).items()}
     return cfg
 
@@ -83,6 +85,9 @@ class Analyzer:
         self.users = collections.defaultdict(set)   # function -> functions that have to know when it changes
         self.not_code = [tuple(int(x, 16) for x in r.split("-")) for r in self.cfg["not_code"]]
         self.unknown_jumps = {}
+        self.guess = {}                             # tables of unknown size: address -> bank of the targets
+        self.read = {}
+        self.scripts, self.bad_scripts = set(), []  # places in scripts that were read
         self.queue = collections.deque()
         self.queued = set()
 
@@ -134,27 +139,102 @@ class Analyzer:
             self.entry((int(a, 16), int(mx or 0)), "config")
         for t in cfg["pointer_tables"]:
             self.pointer_table(t)
+        for t in cfg["object_tables"]:
+            at = int(str(t["at"]), 16)
+            for i in range(t["count"]):
+                self.object(self.number(at + 4 * i, 2), self.number(at + 4 * i + 2, 2), "object %d" % i)
         for node in sorted(self.entered):
             self.entry(node, "coverage")
         while self.queue:
-            node = self.queue.popleft()
-            self.queued.discard(node)
-            self.follow(node)
+            while self.queue:
+                node = self.queue.popleft()
+                self.queued.discard(node)
+                self.follow(node)
+            self.guess_tables()
         self.divide()
         return self
 
+    def guess_tables(self):
+        """Tables whose size nothing tells: they go on as long as what they point to looks like code."""
+        code = {n[0] for n, i in self.insns.items() if i}
+        for at, bank in list(self.guess.items()):
+            here, first = at, 0x10000
+            while here not in code and (here & 0xFFFF) < first and here - at < 0x100:
+                p = self.number(here, 2)
+                if p is None or not self.plausible(bank | p):
+                    break
+                if p > at & 0xFFFF:
+                    first = min(first, p)
+                self.entry((bank | p, 0), "guessed from table %06X" % at)
+                here += 2
+
+    def plausible(self, a, mx=0):
+        if a & 0xFFFF < 0x8000 and not a & 0x800000:
+            return False
+        for _ in range(12):
+            ins = self.decode((a, mx))
+            if ins is None or ins.op in LEFT_OUT or (ins.mode == "imm8" and ins.name in ("REP", "SEP") and ins.value & 0xCF):
+                return False
+            if ins.name in ("RTS", "RTL", "JMP", "JML", "BRA", "BRL", "JSR", "JSL"):
+                return True
+            if ins.name in ("REP", "SEP"):
+                mx = mx & ~(ins.value >> 4) if ins.name == "REP" else mx | ins.value >> 4 & 3
+            a = (a & 0xFF0000) | (a + ins.size & 0xFFFF)
+        return True
+
+    def object(self, low, bank, why):
+        """how an object is run: bit 14 of the word with the bank says by code, else by a script"""
+        if bank & 0x4000:
+            if self.plausible((bank & 0xFF) << 16 | low):
+                self.entry(((bank & 0xFF) << 16 | low, 0), why)
+        else:
+            self.script((bank & 0xFF) << 16 | low, bytecode.OBJECT, why)
+
+    def script(self, at, kind, why):
+        code, bad = bytecode.walk(self.number, at, kind, self.scripts, self.reads)
+        self.bad_scripts += [(b, why) for b in bad]
+        for a in sorted(code):
+            if self.plausible(a):
+                self.entry((a, 0), "script of " + why)
+
+    def reads(self, a, mx=0, depth=0):
+        """how many bytes of the script that called it a routine takes: it moves $3D"""
+        if a in self.cfg["script_reads"]:
+            return self.cfg["script_reads"][a]
+        if (a, mx) in self.read or depth > 6:
+            return self.read.get((a, mx), 0)
+        self.read[a, mx] = 0
+        n, at, seen, todo, w = 0, a, set(), [], mx
+        while (at, w) not in seen:
+            seen.add((at, w))
+            ins = self.decode((at, w))
+            if ins is None or ins.op in (0x60, 0x6B, 0x40, 0x6C, 0x7C, 0xDC):
+                break
+            if ins.op == 0xE6 and ins.value == 0x3D:
+                n += 1
+            to = m65816.target(at, ins) if ins.mode in ("rel", "rell", "jump", "far") else None
+            if ins.op in (0x20, 0x22):
+                n += self.reads(to, w, depth + 1)
+            elif ins.name in ("REP", "SEP"):
+                w = w & ~(ins.value >> 4 & 3) if ins.name == "REP" else w | ins.value >> 4 & 3
+            at = to if ins.name in ("BRA", "BRL", "JMP", "JML") else (at & 0xFF0000) | (at + ins.size & 0xFFFF)
+        self.read[a, mx] = n
+        return n
+
     def pointer_table(self, t):
         at, size, step = int(str(t["at"]), 16), t.get("size", 3), t.get("step", t.get("size", 3))
-        for i in range(t["count"]):
+        for i in range(t.get("count", 0x100)):
             p = self.number(at + i * step, size)
             if p is None:
                 continue
+            if "count" not in t and p & 0xFFFF and not self.plausible(p):
+                break
             if size == 2:
                 p |= int(str(t["bank"]), 16) << 16 if "bank" in t else at & 0xFF0000
             if p & 0xFFFF:
                 self.entry((p + t.get("add", 0), t.get("widths", 0)), "table %06X" % at)
 
-    def jump_table(self, pc, at, limit):
+    def jump_table(self, pc, mx, at, limit):
         """Its size: from the config, or up to the code that follows, or from the comparison before it."""
         n = self.cfg["table_sizes"].get(pc)
         out, first = [], 0x10000
@@ -163,7 +243,7 @@ class Analyzer:
             if n is None and here >= first:
                 return out
             p = self.number((pc & 0xFF0000) | (here & 0xFFFF), 2)
-            if p is None or (n is None and p < 0x8000):
+            if p is None or (n is None and not self.plausible((pc & 0xFF0000) | p, mx)):
                 break
             out.append(p)
             if p > at:
@@ -171,6 +251,7 @@ class Analyzer:
         if n or limit:
             return out
         self.unknown_jumps[pc] = 0x7C
+        self.guess[(pc & 0xFF0000) | at] = pc & 0xFF0000
         return []
 
     def follow(self, start):
@@ -228,7 +309,9 @@ class Analyzer:
                         back = sorted(c.exits, key=lambda e: (e != mx, e))
                     elif c.takes:
                         back = []
-                    if c.takes and t not in self.cfg["data_follows"]:
+                    if t in self.cfg["tables_behind"]:
+                        self.table_behind(after, self.cfg["tables_behind"][t])
+                    elif c.takes and t not in self.cfg["data_follows"]:
                         self.entry((after, 0), "waits at %06X" % pc)
                     for e in back[1:]:
                         self.entry((after, e), "widths after %06X" % pc)
@@ -239,7 +322,7 @@ class Analyzer:
                 else:
                     self.next[node] = set()
             elif op in (0x7C, 0xFC):
-                targets = [t for t in (((pc & 0xFF0000) | p, mx) for p in self.jump_table(pc, ins.value, limit)) if self.entry(t, "table at %06X" % pc)]
+                targets = [t for t in (((pc & 0xFF0000) | p, mx) for p in self.jump_table(pc, mx, ins.value, limit)) if self.entry(t, "table at %06X" % pc)]
                 self.jumps_out[node] = targets
                 if op == 0xFC:
                     self.after_call[node] = (after, mx)
@@ -281,10 +364,17 @@ class Analyzer:
                         stack = ("below",)
                 elif name in ("TXS", "TCS"):
                     stack = ("below",)
+                if name in ("STA", "STX", "STY") and mode in ("abs", "absx", "absy") and ins.value in self.cfg["code_variables"]:
+                    v = {"STA": a, "STX": x, "STY": y}[name]
+                    bank = pc & 0xFF0000 if self.cfg["code_variables"][ins.value] == "same" else 0
+                    if isinstance(v, tuple):
+                        self.guess[v[1]] = bank
+                    elif v is not None and self.plausible(bank | v):
+                        self.entry((bank | v, 0), "put into %04X" % ins.value)
                 # constants
                 imm = ins.value if mode in ("imm_m", "imm_x") else None
                 if name == "LDA":
-                    a = imm if not m else None
+                    a = ("table", ins.value) if mode == "longx" and not m and ins.value >> 16 == pc >> 16 else imm if not m else None
                 elif name == "LDX":
                     x = imm if not w else None
                 elif name == "LDY":
@@ -320,6 +410,17 @@ class Analyzer:
             for u in list(self.users[start]):
                 self.revisit(u)
 
+    def table_behind(self, at, how):
+        """what an object does in each case, and maybe a full address for something else"""
+        for i in range(how["words"]):
+            p = self.number(at + 2 * i, 2)
+            if self.plausible(at & 0xFF0000 | p):
+                self.entry((at & 0xFF0000 | p, 0), "table behind a call at %06X" % at)
+        if "far" in how:
+            p = self.number(at + how["far"], 3)
+            if p & 0xFFFF != 0xFFFF and self.byte(p) is not None and self.plausible(p):
+                self.entry((p, 0), "table behind a call at %06X" % at)
+
     @staticmethod
     def merge(f, other):
         f.exits |= other.exits
@@ -327,12 +428,19 @@ class Analyzer:
 
     def constant(self, t, a, x, y):
         """routines that get the address of code"""
-        how = self.cfg["code_arguments"].get(t)
+        kind = self.cfg["script_arguments"].get(t)
+        how = self.cfg["code_arguments"].get(t) or kind and kind[:2]
         if not how:
             return
         r = {"A": a, "X": x, "Y": y}
         low, bank = r[how[0]], r[how[1]] if len(how) > 1 else None
-        if low is not None and bank is not None and bank < 0x100 and low >= 0x8000:
+        if kind:
+            if isinstance(low, int) and isinstance(bank, int):
+                if kind.endswith("object"):
+                    self.object(low, bank, "one given to %06X" % t)
+                elif bank < 0x100:
+                    self.script(bank << 16 | low, bytecode.ANIMATION, "one given to %06X" % t)
+        elif isinstance(low, int) and isinstance(bank, int) and bank < 0x100 and self.plausible(bank << 16 | low):
             self.entry((bank << 16 | low, 0), "given to %06X" % t)
 
     # ---- dividing ----
@@ -407,6 +515,7 @@ def main():
     print("addresses with several widths: %d" % sum(v > 1 for v in both.values()))
     bad = an.bad()
     print("no code: %d places, in %d functions: %s" % (len(bad), len({an.owner[n] for n in bad}), " ".join("%s(%s)" % (name(n), an.origin[an.owner[n]]) for n in bad[:12])))
+    print("scripts: %d instructions; %d places that are none: %s" % (len(an.scripts), len(an.bad_scripts), " ".join("%06X(%s)" % b for b in an.bad_scripts[:12])))
     print("jumps to unknown places: " + " ".join("%06X:%02X" % k for k in sorted(an.unknown_jumps.items())))
     missing = sorted(an.ran - set(an.owner))
     print("ran, but not found: %d of %d %s" % (len(missing), len(an.ran), " ".join("%06X/%d" % n for n in missing[:20])))

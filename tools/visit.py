@@ -1,0 +1,196 @@
+"""Goes into rooms of the game directly, plays there at random, and compares the recompiled game
+with the interpreted one: memory, time and picture of every frame.
+
+    python tools/visit.py [GAME[.STAGE[.ROOM]] ...] [--exit KIND] [--frames N] [--seed N] [--two] [--jobs N] [--coverage] [--pictures DIR]
+    python tools/visit.py --menus NUMBER ...
+
+--exit leaves the first room of every stage soon after the start. KIND: 0 room again, 1 map, 2 game over,
+3 stage finished, 4 game finished. --menus makes that many attempts in the menus, with everything unlocked.
+
+Without a place: all rooms. Every attempt begins in front of the first stage of Spring Breeze,
+where the place is overwritten. Kirby gets a random ability and helper. --two: a second player joins in and plays, too. --coverage adds what ran to
+tests/coverage.txt. Tells which code was interpreted because it was not known.
+"""
+import argparse
+import collections
+import concurrent.futures
+import os
+import random
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import explore  # noqa: E402
+import regress  # noqa: E402
+import rooms  # noqa: E402
+
+OUT = os.path.join(regress.ROOT, "build", "visit")
+BEFORE = 3834           # frame of spring_breeze.txt before the stage begins
+MENU = 1910             # on the board with the games
+SHOWN = 4300            # the room is there
+# game, stage and room, in the forms the game keeps them
+PLACE = lambda g, s, r: {"32EA": g, "32EC": 2 * g, "32EE": s, "32F0": 2 * s, "32F2": r, "32F4": 4 * r & 255, "32F5": 4 * r >> 8}
+
+
+# 20 is none, and 21 (sleep) only ever exists while Kirby sleeps: see docs/notes.md
+# explanations: the game has no pause there ($CF:9CCD holds 0) and would crash
+NO_PAUSE = (8, 1), (8, 2)
+ABILITIES = [0] + [a for a in range(0x18) if a not in (20, 21)]
+
+
+def menu_keys(r, length):
+    out, n = [], 0
+    while n < length:
+        k = r.choice("AAAASSRRLLUDDBYs"), r.randint(3, 8), r.choice((10, 20, 40, 90, 200))
+        out += [(k[1], k[0]), (k[2], ".")]
+        n += k[1] + k[2]
+    return out
+
+
+def menu(number, state, args):
+    r = random.Random("menu %d %d" % (number, args.seed))
+    base = os.path.join(OUT, "menu%d" % number)
+    to_game = [k for _ in range(r.randint(0, 7)) for k in ((6, r.choice("RRDDL")), (24, "."))]
+    with open(base + ".txt", "w") as f:
+        f.write("%d .\n" % MENU + "".join("%d %s\n" % k for k in to_game + menu_keys(r, args.frames)))
+    return compare(base, (number,), MENU + args.frames, ["--load", state, "--replay", base + ".txt"], args)
+
+
+def visit(place, state, args):
+    r = random.Random("%s %d" % (place, args.seed))
+    base = os.path.join(OUT, "g%d_s%d_r%d" % place)
+    keys = explore.moves(r, args.frames) if args.exit is None else menu_keys(r, args.frames)
+    if args.two:
+        keys = second_player(r, keys)
+    if place[:2] in NO_PAUSE:
+        keys = [(n, "/".join(b.replace("S", "") or "." for b in k.split("/"))) for n, k in keys]
+    ability, helper = r.choice(ABILITIES), r.choice([0] + list(range(0x14)))
+    with open(base + ".txt", "w") as f:
+        f.write("# ability %d, helper %d\n" % (ability, helper))
+        f.write("%d .\n" % SHOWN + "".join("%d %s\n" % k for k in keys))
+    options = ["--load", state, "--replay", base + ".txt", "--poke", explore.HEALTH]
+    for at, v in PLACE(*place).items():
+        options += ["--poke", "%s=%X@%d-%d" % (at, v, BEFORE + 1, BEFORE + 3)]
+    # as a demonstration does it, which this is not from then on
+    for at, v in {"739A": 1, "750B": ability, "750C": 0, "750D": helper, "750E": 0}.items():
+        options += ["--poke", "%s=%X@%d-%d" % (at, v, BEFORE + 1, BEFORE + 4)]
+    options += ["--poke", "739A=0@%d-%d" % (BEFORE + 5, BEFORE + 5)]
+    if args.exit is not None:
+        for at, v in {"7394": args.exit, "3334": 15, "73A4": 1}.items():        # fades out, then leaves
+            options += ["--poke", "%s=%X@%d-%d" % (at, v, SHOWN + 100, SHOWN + 100)]
+    return compare(base, place, SHOWN + args.frames, options, args)
+
+
+def compare(base, place, end, options, args):
+    """-> dict with what was seen"""
+    options = [regress.EXE, "--headless", "--frames", str(end)] + options
+    c = ["--ramlog", base + ".c", "--misses", base + ".misses", "--watch", ",".join((explore.ROOM, "32EA", "32EE", "7390", "739C")), base + ".log"]
+    if args.pictures:
+        c += ["--shot", str(SHOWN + 100 if len(place) == 3 and args.exit is None else end - 1), os.path.join(args.pictures, os.path.basename(base) + ".bmp")]
+    out = dict(base=base, bad=None, misses=[], interpreted=0, total=1, seen=set(), modes=set())
+    for more in (c, ["--interp", "--ramlog", base + ".interp", "--coverage", base + ".coverage"]):
+        try:
+            p = subprocess.run(options + more, capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            out["bad"] = "does not end"
+            return out
+        if p.returncode:
+            out["bad"] = "exit code %d%s: %s" % (p.returncode, " interpreted" if "--interp" in more else "", p.stderr.strip()[:300])
+            return out
+    out["bad"] = regress.differences(base + ".c", base + ".interp")
+    with open(base + ".misses") as f:
+        lines = [line.split() for line in f]
+    out["interpreted"], out["total"] = int(lines[0][0]), int(lines[0][0]) + int(lines[0][1])
+    out["misses"] = [((int(a, 16), int(w)), int(n)) for a, w, n in lines[1:]]
+    with open(base + ".log") as f:
+        for line in f:
+            _, room, game, stage, mode, _ = map(int, line.split())
+            out["modes"].add(mode)
+            if mode == 3:
+                out["seen"].add((game, stage, room // 4))
+    if out["bad"] is None:
+        for ext in (".c", ".interp", ".misses", ".log"):
+            os.remove(base + ext)
+    return out
+
+
+def second_player(r, keys):
+    """joins in, and plays something else at the same time"""
+    a = [b for n, b in keys for _ in range(n)]
+    b = [b for n, b in explore.moves(r, len(a)) for _ in range(n)]
+    b[:200] = ["S" if i % 40 < 4 else "." for i in range(200)]
+    out = []
+    for pair in zip(a, b):
+        if out and out[-1][1] == pair:
+            out[-1][0] += 1
+        else:
+            out.append([1, pair])
+    return [(n, "%s/%s" % p) for n, p in out]
+
+
+def start_state(path):
+    regress.run(dict(frames=BEFORE + 1, replay="spring_breeze.txt"), "--save-at", str(BEFORE), path)
+    return path
+
+
+def menu_state(path):
+    """on the board with the games, after a file was chosen where everything is done"""
+    done = [o for at in range(0x7F0A, 0x7F11) for o in ("--poke", "%X=FF@1700-%d" % (at, MENU - 20))]
+    regress.run(dict(frames=MENU + 1, replay="spring_breeze.txt"), "--save-at", str(MENU), path, *done)
+    return path
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("places", nargs="*")
+    ap.add_argument("--frames", type=int, default=900)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--jobs", type=int, default=regress.JOBS)
+    ap.add_argument("--exit", type=int, choices=range(5))
+    ap.add_argument("--menus", type=int, default=0)
+    ap.add_argument("--two", action="store_true")
+    ap.add_argument("--coverage", action="store_true")
+    ap.add_argument("--pictures")
+    args = ap.parse_args()
+    chosen = [tuple(map(int, p.split("."))) for p in args.places] or [()]
+    places = [r[:3] for r in rooms.rooms() if any(r[:len(c)] == c for c in chosen)]
+    if args.exit is not None:
+        places = [p for p in places if p[2] == 0 and (p[0] < 7 or args.exit != 4)]      # the others have no ending
+    for d in (OUT, args.pictures):
+        if d:
+            os.makedirs(d, exist_ok=True)
+    start = time.time()
+    what, state = visit, start_state(os.path.join(OUT, "start%d.state" % os.getpid()))
+    if args.menus:
+        os.remove(state)
+        places, what, state = range(args.menus), menu, menu_state(os.path.join(OUT, "menu%d.state" % os.getpid()))
+    misses, seen, modes, files, bad, interpreted, total = collections.Counter(), set(), set(), [], 0, 0, 0
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        for v in pool.map(lambda p: what(p, state, args), places):
+            if v["bad"]:
+                bad += 1
+                print("%s: %s" % (v["base"], v["bad"]), flush=True)
+            if not v["bad"]:
+                files.append(v["base"] + ".coverage")
+            modes |= v["modes"]
+            interpreted += v["interpreted"]
+            total += v["total"]
+            seen |= v["seen"]
+            for at, n in v["misses"]:
+                misses[at] += n
+    os.remove(state)
+    print("%d attempts, %d rooms seen, modes %s; %d went wrong; %.3f %% of the instructions interpreted, from %d places; %.0f s" % (
+        len(places), len(seen), " ".join(map(str, sorted(modes))), bad, 100 * interpreted / max(1, total), len(misses), time.time() - start))
+    for (a, w), n in misses.most_common(6):
+        print("    from %06X/%d: %d" % (a, w, n))
+    if args.coverage:
+        files = [f for f in files if os.path.exists(f)]
+        print("%d new entries, %d new instructions" % regress.merge(files))
+        for f in files:
+            os.remove(f)
+    return bad
+
+
+if __name__ == "__main__":
+    sys.exit(main())

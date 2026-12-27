@@ -42,6 +42,8 @@ python tools/regress.py --coverage                  # the same, and adds what ra
 python tools/reference.py     # memory and pictures against Mesen 2, see docs/reference.md
 python tools/explore.py START.state FRAME FOLDER    # plays by itself and looks for new rooms
 python tools/explore.py ... --diff                  # and compares recompiled with interpreted, adds coverage
+python tools/visit.py                               # the same directly in every room, with any ability
+python tools/visit.py --menus 50                    # in the menus; --exit 4: endings
 python tools/disasm.py [--list ADDRESS]             # what was found, or one function
 build/cmake/super-star.exe --headless --replay tests/replays/green_greens.txt --frames 18900 --poke 737C=46 --shots FOLDER 600
 ```

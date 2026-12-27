@@ -248,7 +248,11 @@ static void remember(uint32_t pc) {
     trail_at = (trail_at + 1) & 63;
 }
 
-void sa1_step(void) { remember(PC24); step(); }
+void sa1_step(void) {
+    if (!sa1_peek(PC24)) fatal("the game ran into something that is not code");     /* BRK: it has none */
+    remember(PC24);
+    step();
+}
 
 /* a byte of code, without taking time */
 uint8_t sa1_peek(uint32_t a) {

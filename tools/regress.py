@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import disasm  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EXE = os.path.join(ROOT, "build", "cmake", "super-star.exe")
+EXE = os.environ.get("SUPER_STAR") or os.path.join(ROOT, "build", "cmake", "super-star.exe")     # another one, to go on building
 OUT = os.path.join(ROOT, "build", "regress")
 COVERAGE = os.path.join(ROOT, "tests", "coverage.txt")
 FIELDS = ("frame", "work RAM of the SA-1", "battery RAM", "RAM of the S-CPU", "time", "picture")

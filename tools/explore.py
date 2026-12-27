@@ -38,6 +38,11 @@ MOVES = [   # (weight, how it is made up)
     (2, lambda r, d: [(r.randint(20, 50), "Y"), (6, ""), (6, "Y")]),
     (1, lambda r, d: [(r.randint(10, 40), "D")]),
     (1, lambda r, d: [(4, "A"), (30, "")]),
+    # abilities: standing, running, in the air, with every direction
+    (3, lambda r, d: [(r.choice((3, 3, 30, 70)), r.choice(("", "U", "D", d)) + "Y"), (r.randint(6, 30), "")]),
+    (2, lambda r, d: [(5, d), (3, ""), (r.randint(10, 30), d), (r.choice((4, 30)), d + "Y"), (20, "")]),
+    (2, lambda r, d: [(12, "B"), (r.choice((4, 20)), r.choice(("U", "D", d, "")) + "Y"), (20, d)]),
+    (1, lambda r, d: [(4, r.choice(("X", "l", "r", "lr"))), (20, "")]),
 ]
 
 
@@ -138,4 +143,5 @@ def main():
             os.remove(c)
 
 
-main()
+if __name__ == "__main__":
+    main()

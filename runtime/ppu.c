@@ -303,17 +303,27 @@ static const uint8_t obj_sizes[8][2][2] = {
 static void draw_sprites(line_t *l, const ppu_regs_t *r, int row, const uint8_t *depths) {
     struct { int16_t x; uint8_t w, h, line, tile, attr; } found[32];
     static uint8_t color[PIC_W], priority[PIC_W];
-    int count = 0, tiles = 0;
-    memset(color, 0, sizeof color);
+    int count = 0, tiles = 0, first = PIC_W, end = 0;   /* the part of the line with sprites */
+    const uint8_t (*sizes)[2] = obj_sizes[r->obsel >> 5];
+    int highest = sizes[0][1] > sizes[1][1] ? sizes[0][1] : sizes[1][1];
     for (int k = 0; k < 128; k++) {
-        int n = (io.oam_first + k) & 127, bits = oam[512 + (n >> 2)] >> (n & 3) * 2;
-        const uint8_t *o = oam + n * 4, *size = obj_sizes[r->obsel >> 5][bits >> 1 & 1];
-        int line = (row - o[1]) & 255, x = o[0] - (bits & 1) * 256;
+        int n = (io.oam_first + k) & 127;
+        const uint8_t *o = oam + n * 4;
+        int line = (row - o[1]) & 255;
+        if (line >= highest) continue;
+        int bits = oam[512 + (n >> 2)] >> (n & 3) * 2, x = o[0] - (bits & 1) * 256;
+        const uint8_t *size = sizes[bits >> 1 & 1];
         if (line >= size[1] || (x <= -size[0] && x != -256)) continue;
         if (count == 32) { io.over |= 0x40; break; }
         found[count].x = x; found[count].w = size[0]; found[count].h = size[1];
         found[count].line = line; found[count].tile = o[2]; found[count++].attr = o[3];
+        if (x < first) first = x;
+        if (x + size[0] > end) end = x + size[0];
     }
+    if (!count) return;
+    if (first < 0) first = 0;
+    if (end > PIC_W) end = PIC_W;
+    if (first < end) memset(color + first, 0, end - first);
     /* the last one first: if there is no time for all, those in front are missing */
     while (count--) {
         int x = found[count].x, w = found[count].w, attr = found[count].attr;
@@ -328,6 +338,7 @@ static void draw_sprites(line_t *l, const ppu_regs_t *r, int row, const uint8_t 
             int column = ((attr & 0x40 ? w / 8 - 1 - t : t) + found[count].tile) & 15;
             int a = base + (top << 4 | column) * 16 + (line & 7);
             uint16_t p = vram[a & 0x7FFF], q = vram[(a + 8) & 0x7FFF];
+            if (!(p | q)) continue;
             for (int i = 0; i < 8; i++) {
                 int at = left + i, b = attr & 0x40 ? i : 7 - i;
                 if (at < 0 || at >= PIC_W) continue;
@@ -338,7 +349,7 @@ static void draw_sprites(line_t *l, const ppu_regs_t *r, int row, const uint8_t 
             }
         }
     }
-    for (int x = 0; x < PIC_W; x++)     /* half of the palettes are left out of colour math */
+    for (int x = first; x < end; x++)   /* half of the palettes are left out of colour math */
         if (color[x]) put(l, r, OBJ, x - l->x0, depths[priority[x]], cgram[color[x]], color[x] >= 192 ? OBJ : OBJ | 8);
 }
 
