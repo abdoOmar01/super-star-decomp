@@ -10,6 +10,7 @@
 #include "snes.h"
 #include "runtime.h"
 #include "settings.h"
+#include "wide.h"
 
 #define TITLE "Kirby Super Star"
 #define NAME "super-star"
@@ -19,10 +20,10 @@ long frame_no;
 int boundary_pending;
 
 /* options */
-static int opt_headless, opt_fast, opt_scale, opt_window_w, opt_window_h;
+static int opt_wide, opt_headless, opt_fast, opt_scale, opt_window_w, opt_window_h;
 static long opt_frames = -1, opt_shot_frame = -1, opt_shots_from, opt_save_at = -1;
 static int opt_shot_every;
-static const char *opt_shot_file, *opt_shot_dir, *opt_replay, *opt_sram, *opt_save_file, *opt_load_file, *opt_dump_file, *opt_window_shot, *opt_coverage, *opt_misses;
+static const char *opt_shot_file, *opt_shot_dir, *opt_replay, *opt_sram, *opt_save_file, *opt_load_file, *opt_dump_file, *opt_window_shot, *opt_coverage, *opt_misses, *opt_aspect;
 static FILE *record_f, *ramlog_f, *wav_f, *pace_log, *compare_f, *watch_f;
 static uint32_t watched[16];
 static int nwatched;
@@ -229,7 +230,7 @@ static void sram_load(void) {
 
 /* ---- output helpers ---- */
 static void save_bmp(const char *path) {
-    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormatFrom(framebuffer, PIC_W, PIC_H, 32, PIC_W * 4, SDL_PIXELFORMAT_XRGB8888);
+    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormatFrom(wide_width > PIC_W ? wide_fb : framebuffer, wide_width, PIC_H, 32, wide_width * 4, SDL_PIXELFORMAT_XRGB8888);
     if (!s) return;
     if (SDL_SaveBMP(s, path)) fprintf(stderr, "cannot write %s\n", path);
     SDL_FreeSurface(s);
@@ -337,17 +338,31 @@ static void pace(void) {
 static SDL_Texture *big;        /* picture enlarged by a whole number, then fitted smoothly */
 static int big_w, big_h;
 
+static int opt_original;
+/* for the pictures that come now, so what is shown was made for the shape the window had */
+static void choose_width(int ww, int wh) {
+    int w = PIC_W;
+    if (opt_original) w = PIC_W;
+    else if (settings.aspect_w == 0) w = (PIC_H * ww + wh - 1) / wh;
+    else if (settings.aspect_w > 0) w = (PIC_H * settings.aspect_w + settings.aspect_h - 1) / settings.aspect_h;
+    wide_set_width((SDL_clamp(w, PIC_W, WIDE_MAX) + 1) & ~1);
+}
+
 static void present(void) {
+    static int tex_w;
     int ww, wh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
     if (ww < 1 || wh < 1) return;
+    if (tex && tex_w != wide_width) { SDL_DestroyTexture(tex); tex = NULL; }
+    tex_w = wide_width;
     if (!tex) {
         SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
-        tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, PIC_W, PIC_H);
+        tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, wide_width, PIC_H);
     }
-    SDL_UpdateTexture(tex, NULL, framebuffer, PIC_W * 4);
-    double scale = SDL_min((double)wh / PIC_H, (double)ww / PIC_W);
-    int whole = SDL_max((int)SDL_ceil(scale - 0.001), 1), w = PIC_W * whole, h = PIC_H * whole;
+    SDL_UpdateTexture(tex, NULL, wide_width > PIC_W ? wide_fb : framebuffer, wide_width * 4);
+    /* the width is rounded up: up to 2 columns may be cut off */
+    double scale = SDL_min((double)wh / PIC_H, (double)ww / (wide_width - (wide_width > PIC_W ? 2 : 0)));
+    int whole = SDL_max((int)SDL_ceil(scale - 0.001), 1), w = wide_width * whole, h = PIC_H * whole;
     if (!big || big_w != w || big_h != h) {
         if (big) SDL_DestroyTexture(big);
         SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
@@ -355,7 +370,7 @@ static void present(void) {
         big_w = w;
         big_h = h;
     }
-    SDL_FRect dst = {0, 0, (float)(PIC_W * scale), (float)(PIC_H * scale)};
+    SDL_FRect dst = {0, 0, (float)(wide_width * scale), (float)(PIC_H * scale)};
     dst.x = (ww - dst.w) / 2;
     dst.y = (wh - dst.h) / 2;
     if (big && SDL_SetRenderTarget(ren, big) == 0) {
@@ -373,6 +388,7 @@ static void present(void) {
         SDL_FreeSurface(s);
     }
     SDL_RenderPresent(ren);
+    choose_width(ww, wh);
     if (pace_log)
         fprintf(pace_log, "%ld %.3f %u\n", frame_no, SDL_GetPerformanceCounter() * 1000.0 / SDL_GetPerformanceFrequency(),
                 audio_dev ? SDL_GetQueuedAudioSize(audio_dev) / 4 : 0);
@@ -405,7 +421,9 @@ static int screen_dpi(void) {   /* 96 at 100 % */
 }
 
 static void open_window(void) {
-    int w = PIC_W * settings.scale * screen_dpi() / 96, h = PIC_H * settings.scale * screen_dpi() / 96;
+    int h = PIC_H * settings.scale * screen_dpi() / 96, w = h * 16 / 9;
+    if (settings.aspect_w > 0) w = h * settings.aspect_w / settings.aspect_h;
+    else if (settings.aspect_w < 0 || opt_original) w = PIC_W * settings.scale * screen_dpi() / 96;
     if (opt_window_w) { w = opt_window_w; h = opt_window_h; }
     win = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!win) fatal("cannot open a window: %s", SDL_GetError());
@@ -416,6 +434,8 @@ static void open_window(void) {
     if (!ren) fatal("cannot draw in the window: %s", SDL_GetError());
     if (settings.fullscreen) set_fullscreen(1);
     choose_vsync();
+    SDL_GetRendererOutputSize(ren, &w, &h);
+    if (w > 0 && h > 0) choose_width(w, h);
 }
 
 void show_fatal(const char *fmt, va_list ap) {
@@ -457,8 +477,8 @@ static FILE *open_output(const char *path, const char *mode) {
     return f;
 }
 
-static FILE *stats_f;
-static int opt_original;
+static FILE *stats_f, *objects_f;
+static long opt_check_from = -1;        /* the whole wide picture is drawn and compared from here on */
 static uint8_t *place_of(uint32_t a) {      /* memory as the S-CPU sees it */
     if (a >= 0x7E0000 && a < 0x800000) return wram + (a & 0x1FFFF);
     if (a >= 0x3000 && a < 0x3800) return iram + (a & 0x7FF);
@@ -472,7 +492,8 @@ void frame_complete(void) {
     if (scpu_trace && frame_no == trace_to) { fclose(scpu_trace); scpu_trace = NULL; }
     if (ramlog_f)
         fprintf(ramlog_f, "%ld %08X %08X %08X %llu %08X\n", frame_no, hash_words(iram, sizeof iram), hash_words(bwram, sizeof bwram),
-                hash_words(wram, sizeof wram), (unsigned long long)scpu_time(), hash_words(framebuffer, sizeof framebuffer));
+                hash_words(wram, sizeof wram), (unsigned long long)scpu_time(),
+                hash_words(framebuffer, sizeof framebuffer) ^ (wide_width > PIC_W && !wide_unseen ? hash_words(wide_fb, wide_width * PIC_H * 4) : 0));
     if (compare_f && frame_no >= opt_shots_from && (frame_no + 4) % compare_every <= 8) {     /* the format of tools/reference.lua */
         uint32_t h[4] = {frame_no, 1, PIC_W, PIC_H};
         fwrite(h, 4, 4, compare_f);
@@ -480,7 +501,9 @@ void frame_complete(void) {
         fwrite(bwram, 1, sizeof bwram, compare_f);
         fwrite(framebuffer, 1, sizeof framebuffer, compare_f);
     }
-    if (stats_f) fprintf(stats_f, "%ld %d %d %d %d %d\n", frame_no, bwram[0x1390], picture_state(), most_sprites, most_tiles, (iram[0x21] | iram[0x22] << 8));
+    if (stats_f) fprintf(stats_f, "%ld %d %d %d %d %d %d %d %d %d %ld %ld %ld\n", frame_no, bwram[0x1390], picture_state(), most_sprites, most_tiles, (iram[0x21] | iram[0x22] << 8),
+                         wide_view.in_room, wide_view.at, wide_misfits, wide_nsprites, wide_differ, wide_excused, wide_full);
+    if (objects_f) wide_log(objects_f, frame_no);
     if (watch_f) {
         fprintf(watch_f, "%ld", frame_no);
         for (int i = 0; i < nwatched; i++) fprintf(watch_f, " %d", *place_of(watched[i]) | *place_of(watched[i] + 1) << 8);
@@ -494,6 +517,9 @@ void frame_complete(void) {
         snprintf(path, sizeof path, "%s/frame%06ld.bmp", opt_shot_dir, frame_no);
         save_bmp(path);
     }
+    /* a late picture is kept for some frames, so begin a little earlier */
+    wide_unseen = opt_headless && !(opt_check_from >= 0 && frame_no >= opt_check_from) && !(frame_no >= opt_shot_frame - 20 && frame_no < opt_shot_frame) &&
+                  !(opt_shot_every && frame_no >= opt_shots_from - 20 && frame_no % opt_shot_every >= opt_shot_every - 20);
     if (!opt_headless) {
         handle_events();
         if (frame_no % 32 == 0) choose_vsync();     /* the window may have moved */
@@ -546,12 +572,18 @@ static void usage(void) {
             "  --shots DIR K       BMP of every K-th frame\n"
             "  --shots-from N      ...starting with frame N\n"
             "  --wav FILE          write the sound to a file\n"
-            "  --ramlog FILE       per frame: hashes of the memories, time, hash of the picture\n"
+            "  --ramlog FILE       per frame: hashes of the memories, time, hash of the picture (and the wide one, see --check-wide)\n"
             "  --compare FILE K    memory of the SA-1 and pictures up to 4 frames around every K-th, for tools/reference.py\n"
             "  --trace-scpu FROM-TO FILE  every instruction of the S-CPU in these frames\n"
             "  --watch ADDR,... FILE  per frame: the 16-bit values there\n"
             "  --original          with the slowdown and the missing sprites of the console\n"
-            "  --stats FILE        per frame: mode, picture new (1), late (0) or none meant (2), most sprites and tiles on a line\n"
+            "  --aspect SHAPE      window, original or W:H (overrides super-star.ini)\n"
+            "  --wide N            headless picture width in pixels, 256 (original) to 598\n"
+            "  --stats FILE        per frame: mode, picture new (1), late (0) or none meant (2), most sprites and tiles on a line,\n"
+            "                      end of the sprite list, for the wide picture: is it a room, where the original begins, tiles\n"
+            "                      that differ from the map, additional sprites\n"
+            "  --check-wide N      count in --stats what is different in the middle of the wide picture from frame N on\n"
+            "  --object-log FILE   per frame: mode, width, place of the original picture, room, and the objects, for tools/appear.py\n"
             "  --interp            interpret everything instead of using the recompiled code\n"
             "  --coverage FILE     what ran, for tools/disasm.py (with --interp)\n"
             "  --misses FILE       where recompiled code was missing\n"
@@ -595,9 +627,13 @@ int main(int argc, char **argv) {
             watch_f = open_output(argv[++i], "w");
         }
         else if (IS("--interp", 0)) opt_interp = 1;
+        else if (IS("--aspect", 1)) opt_aspect = argv[++i];
+        else if (IS("--wide", 1)) opt_wide = atoi(argv[++i]);
         else if (IS("--original", 0)) opt_original = 1;
         else if (IS("--coverage", 1)) { opt_coverage = argv[++i]; opt_interp = 1; coverage_init(); }
         else if (IS("--misses", 1)) { opt_misses = argv[++i]; misses_init(); }
+        else if (IS("--object-log", 1)) objects_f = open_output(argv[++i], "w");
+        else if (IS("--check-wide", 1)) opt_check_from = atol(argv[++i]);
         else if (IS("--stats", 1)) { stats_f = open_output(argv[++i], "w"); counting_sprites = 1; }
         else if (IS("--dump", 1)) opt_dump_file = argv[++i];
         else if (IS("--pace-log", 1)) pace_log = open_output(argv[++i], "w");
@@ -619,7 +655,10 @@ int main(int argc, char **argv) {
     SDL_SetMainReady();
     settings.volume = 100;
     settings.steady = settings.all_sprites = 1;
-    if (opt_headless) SDL_Init(0);
+    if (opt_headless) {
+        SDL_Init(0);
+        if (opt_wide) wide_set_width(SDL_clamp(opt_wide, PIC_W, WIDE_MAX) & ~1);
+    }
     else {
         use_real_pixels();
         if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) < 0) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
@@ -628,6 +667,7 @@ int main(int argc, char **argv) {
         snprintf(ini, sizeof ini, "%s" NAME ".ini", data_dir);
         settings_load(ini);
         if (opt_scale) settings.scale = opt_scale;
+        if (opt_aspect && !settings_aspect(opt_aspect)) usage();
         open_window();
         SDL_AudioSpec want = {.freq = APU_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
         audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);

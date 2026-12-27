@@ -4,6 +4,7 @@
 #include <string.h>
 #include "snes.h"
 #include "runtime.h"
+#include "wide.h"
 
 regs_t scpu;
 uint8_t wram[WRAM_SIZE];
@@ -325,6 +326,7 @@ static void run_dma(uint8_t channels) {
             else b_bus_write(port, scpu_read(a));
             d->address += step;
         } while (--d->count);
+        if (d->port == 4 && !(d->mode & 0x80)) wide_new_picture();
     }
 }
 

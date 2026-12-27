@@ -62,7 +62,57 @@ table_sizes: {}
 not_code: []
 
 # C functions called before an instruction, in recompiled and interpreted code: "00BC29": hook_x
-hooks: {}
+hooks:
+  # see runtime/wide.c. The list of sprites:
+  "00A988": hook_sprites_begin
+  "00ACCE": hook_object_front
+  "00AD9C": hook_object_back
+  "00AE5F": hook_object_added
+  "00AF13": hook_object_colored
+  "00AAA8": hook_on_screen            # placed relative to the screen
+  "00AB34": hook_on_screen
+  # enemies come from the edge of the picture
+  "01926F": hook_new_left
+  "01927E": hook_new_right
+  "0192DC": hook_new_left
+  "0192E4": hook_old_left
+  "0192F3": hook_old_right
+  "0192FB": hook_new_right
+  "0193B3": hook_old_left
+  "0193C2": hook_old_right
+  "01AB92": hook_near_left
+  "01AB9C": hook_near_right
+  # objects are removed far outside of it
+  "00AAFB": hook_outside
+  "00AB3C": hook_outside
+  "00AB43": hook_outside
+  "00B634": hook_outside
+  "00B68A": hook_outside
+  "00E7EE": hook_outside
+  "CF0727": hook_outside
+  "CF1FCB": hook_outside
+  "CF475D": hook_outside
+  "D1A167": hook_outside
+  "D3124F": hook_outside
+  "D3DAD0": hook_outside
+  "D4CF2E": hook_outside
+  "D352CF": hook_outside
+  "D353D2": hook_outside
+  "D354B3": hook_outside
+  # can it be seen?
+  "D0A9AE": hook_inside
+  "D3D26C": hook_inside
+  "D18CDD": hook_seen_right
+  "00913F": hook_no_place             # for the statistics: all places for objects are taken
+  # enemies turn round at the edge
+  "D0D646": hook_turn_right
+  "D0D654": hook_turn_left
+  "D0D8D1": hook_turn_right
+  "D0D8DF": hook_turn_left
+  "D0DDC5": hook_turn_right
+  "D0DDD3": hook_turn_left
+  "D0DF28": hook_turn_right
+  "D0DF36": hook_turn_left
 
 names:
   "008BF4": start

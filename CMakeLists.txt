@@ -30,16 +30,22 @@ if(FAILED)
   message(FATAL_ERROR "tools/recomp.py failed")
 endif()
 include(${GEN}/files.cmake)
+# what stands beside small rooms in the wide picture
+add_custom_command(OUTPUT ${GEN}/scenery.bin
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/scenery.py ${GEN}/scenery.bin
+  COMMAND ${CMAKE_COMMAND} -E touch ${GEN}/scenery.bin
+  DEPENDS ${CMAKE_SOURCE_DIR}/tools/scenery.py ${CMAKE_SOURCE_DIR}/tools/rooms.py ${CMAKE_SOURCE_DIR}/tools/rom.py ${ROM}
+  VERBATIM)
 # large, and all the work is in the functions it calls
 set_source_files_properties(${GEN_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1;-Wno-unused-label")
 
 add_executable(super-star
-  runtime/main.c runtime/scpu.c runtime/sa1.c runtime/native.c runtime/ppu.c runtime/sound.c runtime/state.c runtime/settings.c
+  runtime/main.c runtime/scpu.c runtime/sa1.c runtime/native.c runtime/ppu.c runtime/wide.c runtime/bars.c runtime/grow.c runtime/sound.c runtime/state.c runtime/settings.c
   runtime/apu/spc.c runtime/apu/dsp.c runtime/rom.S ${GEN_SOURCES})
 target_include_directories(super-star PRIVATE runtime ${SDL2_INCLUDE_DIRS})
 target_compile_options(super-star PRIVATE "$<$<COMPILE_LANGUAGE:C>:-Wall;-Wno-unused-function>")
 set_source_files_properties(runtime/rom.S PROPERTIES
-  COMPILE_DEFINITIONS "ROM_FILE=\"${ROM}\"" OBJECT_DEPENDS "${ROM}")
+  COMPILE_DEFINITIONS "ROM_FILE=\"${ROM}\";SCENERY_FILE=\"${GEN}/scenery.bin\"" OBJECT_DEPENDS "${ROM};${GEN}/scenery.bin")
 
 option(STATIC_SDL "Link SDL2 statically" ON)
 if(STATIC_SDL)

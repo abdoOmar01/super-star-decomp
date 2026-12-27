@@ -3,6 +3,7 @@
 #include "snes.h"
 #include "runtime.h"
 #include "ppu.h"
+#include "wide.h"
 
 ppu_regs_t ppu;
 uint16_t vram[0x8000], cgram[256];
@@ -179,15 +180,27 @@ typedef struct {
     uint8_t window[6][WIDEST];
 } line_t;
 
+/* In rooms, windows hide these columns at both edges, where the second layer may be out of date. The wide
+ * picture shows them, and takes them from the map, too. */
+#define HIDDEN 4
+static inline int is_wide(const line_t *l) { return l->x0 != 0 || l->x1 != PIC_W; }
+
 static void make_windows(line_t *l, const ppu_regs_t *r) {
-    int n = l->x1 - l->x0;
+    int n = l->x1 - l->x0, from[2], to[2], wide = is_wide(l);
+    for (int w = 0; w < 2; w++) {
+        from[w] = r->wh[w * 2];
+        to[w] = r->wh[w * 2 + 1];
+        if (!wide || from[w] > to[w]) continue;
+        if (from[w] <= HIDDEN) from[w] = -WIDEST;       /* goes on beyond the edge */
+        if (to[w] >= PIC_W - 1 - HIDDEN) to[w] = WIDEST;
+    }
     for (int k = 0; k < 6; k++) {
         int sel = r->wsel[k >> 1] >> (k & 1) * 4 & 15;
         int logic = (k < 4 ? r->wbglog >> k * 2 : r->wobjlog >> (k - 4) * 2) & 3;
         if (!(sel & 10)) { memset(l->window[k], 0, n); continue; }
         for (int i = 0; i < n; i++) {
             int x = l->x0 + i;
-            int a = (x >= r->wh[0] && x <= r->wh[1]) ^ (sel & 1), b = (x >= r->wh[2] && x <= r->wh[3]) ^ (sel >> 2 & 1), v;
+            int a = (x >= from[0] && x <= to[0]) ^ (sel & 1), b = (x >= from[1] && x <= to[1]) ^ (sel >> 2 & 1), v;
             if (!(sel & 8)) v = a;
             else if (!(sel & 2)) v = b;
             else v = logic == 0 ? a | b : logic == 1 ? a & b : logic == 2 ? a ^ b : a ^ b ^ 1;
@@ -209,7 +222,7 @@ static inline uint16_t direct_color(int c, int palette) {
     return (c & 7) << 2 | (palette & 1) << 1 | (c & 0x38) << 4 | (palette & 2) << 5 | (c & 0xC0) << 7 | (palette & 4) << 10;
 }
 
-static uint16_t map_entry(const ppu_regs_t *r, int bg, int tx, int ty) {
+uint16_t ppu_map_entry(const ppu_regs_t *r, int bg, int tx, int ty) {
     int sc = r->bgsc[bg], a = (sc & 0xFC) << 8 | (ty & 31) << 5 | (tx & 31);
     if ((sc & 1) && (tx & 32)) a += 0x400;
     if ((sc & 2) && (ty & 32)) a += sc & 1 ? 0x800 : 0x400;
@@ -221,7 +234,7 @@ static void draw_bg(line_t *l, const ppu_regs_t *r, int bg, int bits, int low, i
     int mode = r->bgmode & 7, big = r->bgmode >> (4 + bg) & 1, size = (r->mosaic >> 4) + 1;
     int mosaic = (r->mosaic >> bg & 1) && size > 1, direct = bits == 8 && (r->cgwsel & 1);
     int base = (r->bgnba[bg >> 1] >> (bg & 1) * 4 & 15) << 12, colors = mode == 0 ? bg * 32 : 0;
-    int per_tile = mode == 2 || mode == 4;
+    int per_tile = mode == 2 || mode == 4, wide = is_wide(l);
     if (mosaic) y = (y - 1) / size * size + 1;
     int cached = -1 << 20, cached_y = 0, priority = 0, palette = 0;
     uint8_t px[8] = {0};
@@ -233,17 +246,17 @@ static void draw_bg(line_t *l, const ppu_regs_t *r, int bg, int bits, int low, i
             int column = (x + (h & 7)) >> 3;
             if (column > 0) {
                 int tx = column - 1 + (r->hofs[2] >> 3), ty = r->vofs[2] >> 3;
-                uint16_t eh = map_entry(r, 2, tx, ty), ev = mode == 2 ? map_entry(r, 2, tx, ty + 1) : 0;
+                uint16_t eh = ppu_map_entry(r, 2, tx, ty), ev = mode == 2 ? ppu_map_entry(r, 2, tx, ty + 1) : 0;
                 if (mode == 4 && (eh & 0x8000)) { ev = eh; eh = 0; }
                 if (eh & 0x2000 << bg) hx = ((x + (h & 7)) & ~7) + (eh & 0x3F8) + ((x + (h & 7)) & 7);
                 if (ev & 0x2000 << bg) v = ev & 0x3FF;
             }
         }
         int vy = v + y;
-        if (hx >> 3 != cached || vy != cached_y) {
+        if (hx >> 3 != cached || vy != cached_y || (wide && (x == HIDDEN || x == PIC_W - HIDDEN))) {
             cached = hx >> 3;
             cached_y = vy;
-            uint16_t e = map_entry(r, bg, hx >> (3 + big), vy >> (3 + big));
+            uint16_t e = big || !wide || (x >= HIDDEN && x < PIC_W - HIDDEN) ? ppu_map_entry(r, bg, hx >> (3 + big), vy >> (3 + big)) : wide_tile(r, bg, hx, vy);
             int tile = e & 0x3FF, fx = e >> 14 & 1, fy = e >> 15;
             if (big) tile += ((hx >> 3 & 1) ^ fx) + ((vy >> 3 & 1) ^ fy) * 16;
             int row = fy ? 7 - (vy & 7) : vy & 7;
@@ -316,30 +329,41 @@ static void count_sprites(const ppu_regs_t *r, int row) {
 }
 
 int all_sprites;                        /* no limit of 32, and 34 tiles, on a line */
+/* the sprites of the wide picture are those of the console, which knows places from -256 on, and some more */
 static void draw_sprites(line_t *l, const ppu_regs_t *r, int row, const uint8_t *depths) {
-    struct { int16_t x; uint8_t w, h, line, tile, attr; } found[128];
-    static uint8_t color[PIC_W], priority[PIC_W];
-    int count = 0, tiles = 0, first = PIC_W, end = 0;   /* the part of the line with sprites */
+    struct { int16_t x; uint8_t w, h, line, tile, attr; } found[128 + MOST_FAR];
+    static uint8_t color[WIDEST], priority[WIDEST];
+    int wide = is_wide(l), x0 = l->x0, x1 = l->x1;
+    int count = 0, tiles = 0, first = x1, end = x0;     /* the part of the line with sprites */
+    int middle = (wide_width - PIC_W) / 2, fixed = x0 == -middle ? 0 : wide_view.fixed + x0, far = 0, over = 0;
     const uint8_t (*sizes)[2] = obj_sizes[r->obsel >> 5];
     int highest = sizes[0][1] > sizes[1][1] ? sizes[0][1] : sizes[1][1];
-    for (int k = 0; k < 128; k++) {
-        int n = (io.oam_first + k) & 127;
-        const uint8_t *o = oam + n * 4;
-        int line = (row - o[1]) & 255;
-        if (line >= highest) continue;
-        int bits = oam[512 + (n >> 2)] >> (n & 3) * 2, x = o[0] - (bits & 1) * 256;
-        const uint8_t *size = sizes[bits >> 1 & 1];
-        if (line >= size[1] || (x <= -size[0] && x != -256)) continue;
-        if (count == 32) { io.over |= 0x40; if (!all_sprites) break; }
+    for (int k = 0; k < 128 || (wide && far < wide_nsprites);) {
+        int n = (io.oam_first + k) & 127, x, y, large, tile, attr;
+        if (wide && far < wide_nsprites && (k == 128 || wide_sprites[far].before <= n)) {
+            const far_sprite_t *f = &wide_sprites[far++];
+            x = f->x + (f->fixed ? fixed : 0); y = f->y; large = f->large; tile = f->tile; attr = f->attr;
+        } else {
+            const uint8_t *o = oam + n * 4;
+            k++;
+            y = o[1];
+            if (((row - y) & 255) >= highest) continue;
+            int bits = oam[512 + (n >> 2)] >> (n & 3) * 2;
+            x = o[0] - (bits & 1) * 256; large = bits >> 1 & 1; tile = o[2]; attr = o[3];
+            if (wide && wide_fixed[n]) x += fixed;
+        }
+        int line = (row - y) & 255;
+        const uint8_t *size = sizes[large];
+        if (line >= size[1] || (x <= x0 - size[0] && (wide || x != -256))) continue;
+        if (count == 32) { over |= 0x40; if (!all_sprites) break; }
         found[count].x = x; found[count].w = size[0]; found[count].h = size[1];
-        found[count].line = line; found[count].tile = o[2]; found[count++].attr = o[3];
+        found[count].line = line; found[count].tile = tile; found[count++].attr = attr;
         if (x < first) first = x;
         if (x + size[0] > end) end = x + size[0];
     }
-    if (!count) return;
-    if (first < 0) first = 0;
-    if (end > PIC_W) end = PIC_W;
-    if (first < end) memset(color + first, 0, end - first);
+    if (first < x0) first = x0;
+    if (end > x1) end = x1;
+    if (first < end) memset(color + first - x0, 0, end - first);
     /* the last one first: if there is no time for all, those in front are missing */
     while (count--) {
         int x = found[count].x, w = found[count].w, attr = found[count].attr;
@@ -349,24 +373,25 @@ static void draw_sprites(line_t *l, const ppu_regs_t *r, int row, const uint8_t 
         int top = ((found[count].tile >> 4) + (line >> 3)) & 15;
         for (int t = 0; t < w / 8; t++) {
             int left = x + t * 8;
-            if (left <= -8 || left >= PIC_W) continue;
-            if (tiles++ == 34) { io.over |= 0x80; if (!all_sprites) { count = 0; break; } }
+            if (left <= x0 - 8 || left >= x1) continue;
+            if (tiles++ == 34) { over |= 0x80; if (!all_sprites) { count = 0; break; } }
             int column = ((attr & 0x40 ? w / 8 - 1 - t : t) + found[count].tile) & 15;
             int a = base + (top << 4 | column) * 16 + (line & 7);
             uint16_t p = vram[a & 0x7FFF], q = vram[(a + 8) & 0x7FFF];
             if (!(p | q)) continue;
             for (int i = 0; i < 8; i++) {
                 int at = left + i, b = attr & 0x40 ? i : 7 - i;
-                if (at < 0 || at >= PIC_W) continue;
+                if (at < x0 || at >= x1) continue;
                 int c = (p >> b & 1) | (p >> (b + 8) & 1) << 1 | (q >> b & 1) << 2 | (q >> (b + 8) & 1) << 3;
                 if (!c) continue;
-                color[at] = 128 + (attr >> 1 & 7) * 16 + c;
-                priority[at] = attr >> 4 & 3;
+                color[at - x0] = 128 + (attr >> 1 & 7) * 16 + c;
+                priority[at - x0] = attr >> 4 & 3;
             }
         }
     }
-    for (int x = first; x < end; x++)   /* half of the palettes are left out of colour math */
-        if (color[x]) put(l, r, OBJ, x - l->x0, depths[priority[x]], cgram[color[x]], color[x] >= 192 ? OBJ : OBJ | 8);
+    if (!wide) io.over |= over;         /* the game can see only this */
+    for (int x = first - x0; x < end - x0; x++)     /* half of the palettes are left out of colour math */
+        if (color[x]) put(l, r, OBJ, x, depths[priority[x]], cgram[color[x]], color[x] >= 192 ? OBJ : OBJ | 8);
 }
 
 static uint32_t rgb(uint16_t c, int light) {
@@ -454,4 +479,7 @@ void ppu_draw_line(int row) {
     if (row == 0) io.over = most_sprites = most_tiles = 0;
     if (counting_sprites && !(ppu.inidisp & 0x80) && (ppu.tm | ppu.ts) & 16) count_sprites(&ppu, row);
     render(&ppu, row, 0, PIC_W, framebuffer + row * PIC_W);
+    wide_line(row);
 }
+
+void ppu_render(int row, int x0, int x1, uint32_t *out) { render(&ppu, row, x0, x1, out); }

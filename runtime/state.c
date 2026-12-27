@@ -3,6 +3,7 @@
 #include <string.h>
 #include "snes.h"
 #include "runtime.h"
+#include "wide.h"
 
 #define MAGIC "SSSTATE1"
 
@@ -24,6 +25,7 @@ void state_capture(uint8_t *buf) { all_state(buf, 1); }
 void state_restore(const uint8_t *buf) {
     if (memcmp(buf, MAGIC, 8)) fatal("not a save state");
     all_state((uint8_t *)buf, 0);
+    wide_loaded();
     longjmp(top_jmp, 1);
 }
 

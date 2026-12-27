@@ -16,6 +16,10 @@ static const char default_ini[] =
     "# yes or no. F11 or Alt+Enter switches while playing.\n"
     "fullscreen = no\n"
     "\n"
+    "# Shape of the picture. window: fills the window, up to 8:3; original: as on the\n"
+    "# console; or for example 16:9\n"
+    "aspect = window\n"
+    "\n"
     "# 0 to 100\n"
     "volume = 100\n"
     "\n"
@@ -103,7 +107,18 @@ static int bindings(char *v, int is_key, int out[MAX_BINDINGS]) {
     return 1;
 }
 
+int settings_aspect(const char *v) {
+    int w, h, n = 0;
+    if (!SDL_strcasecmp(v, "window")) { settings.aspect_w = settings.aspect_h = 0; return 1; }
+    if (!SDL_strcasecmp(v, "original")) { settings.aspect_w = settings.aspect_h = -1; return 1; }
+    if (SDL_sscanf(v, "%d : %d%n", &w, &h, &n) != 2 || v[n] || w < 1 || h < 1 || w > 10000 || h > 10000) return 0;
+    settings.aspect_w = w;
+    settings.aspect_h = h;
+    return 1;
+}
+
 static int set(const char *name, char *v) {
+    if (!strcmp(name, "aspect")) return settings_aspect(v);
     if (!strcmp(name, "scale")) return number(v, 1, 20, &settings.scale);
     if (!strcmp(name, "volume")) return number(v, 0, 100, &settings.volume);
     int *option = !strcmp(name, "fullscreen") ? &settings.fullscreen : !strcmp(name, "steady") ? &settings.steady :
