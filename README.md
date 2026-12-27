@@ -1,0 +1,49 @@
+# Kirby Super Star, native
+
+An unofficial decompilation: a Windows program built from your own ROM of *Kirby Super Star* (SNES, USA).
+The game belongs to Nintendo and HAL Laboratory, who have nothing to do with this project; no ROM is included. The goal is what the
+NES projects have: widescreen, a steady 60 FPS, no flicker, and readable C.
+
+**State: milestone 2 of 6.** The game's code on the SA-1 is recompiled to C where it is known, and
+interpreted elsewhere; the S-CPU is interpreted. The picture is the original 256x224. No
+widescreen yet, and slowdown and flicker are still those of the original.
+
+## Building
+
+Put the ROM (`.sfc`, SHA-1 `cca1e67fa230bf4f60154f5ea55d06568229dc5d`) into this folder. With MSYS2 UCRT64:
+
+```sh
+cmake -B build/cmake -G Ninja -DWIN32_GUI=OFF && cmake --build build/cmake
+build/cmake/super-star.exe
+```
+
+The ROM becomes part of the exe, and `gen/` is made from it, so none of them may be passed on.
+
+## How it works
+
+`tools/disasm.py` finds the code, with the help of `config/super-star.yaml` and of
+`tests/coverage.txt` (addresses that ran in the interpreter). `tools/recomp.py` turns it into C in
+`gen/`. That takes exactly the same time as the interpreter (`runtime/sa1.c`), so both can be
+compared frame by frame, and save states fit both. `runtime/native.h` explains how calls work.
+Code that was not found runs in the interpreter: `--misses FILE` lists it, `--interp` interprets everything.
+
+## Playing
+
+Arrows, X = B (jump), Z = Y (inhale), S = A (helper), A = X, Q/W = L/R, Return = Start,
+Backspace = Select. F5/F7 save and load the state, F11 full screen. Keys, volume and the
+second player's keys are in `super-star.ini` beside the exe; gamepads work without setup.
+
+## Checks
+
+```sh
+python tools/cputest.py       # the processor cores and the recompiled instructions against SingleStepTests
+python tools/regress.py       # recompiled against interpreted, every frame of tests/cases.yaml
+python tools/regress.py --coverage                  # the same, and adds what ran to tests/coverage.txt
+python tools/reference.py     # memory and pictures against Mesen 2, see docs/reference.md
+python tools/explore.py START.state FRAME FOLDER    # plays by itself and looks for new rooms
+python tools/explore.py ... --diff                  # and compares recompiled with interpreted, adds coverage
+python tools/disasm.py [--list ADDRESS]             # what was found, or one function
+build/cmake/super-star.exe --headless --replay tests/replays/green_greens.txt --frames 18900 --poke 737C=46 --shots FOLDER 600
+```
+
+The sound processor and DSP in `runtime/apu` come from LakeSnes (MIT, see `LICENSE.txt` there).

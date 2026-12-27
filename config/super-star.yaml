@@ -1,0 +1,35 @@
+# What tools/disasm.py cannot find out by itself. Addresses are 24-bit, hexadecimal.
+
+# Places where functions begin; /N: widths of the registers there, M * 2 + X (0 = both 16 bits).
+entries: ["008BF4/3"]
+
+# Tables of addresses of code. size: bytes per address, step: distance, bank: for 2 bytes,
+# add: what to add to each address.
+pointer_tables:
+  - {at: "00BC9B", count: 17}           # modes of the game, chosen by $7390
+
+# Routines that get the address of code: registers with address and bank.
+code_arguments:
+  "008C92": AX                          # run it on the other processor, or here
+  "008C64": AX
+  "008C7C": AX
+  "00E1B7": AX                          # an object gets another routine
+  "00E80F": AX                          # ...another script
+
+# Routines that take their return address because data, not code, stands behind the call.
+data_follows: ["D020EE", "D02155"]
+
+# Entries of the jump table at an instruction, where no comparison before it tells.
+table_sizes: {}
+
+# Ranges that are certainly no code: "008000-0080FF"
+not_code: []
+
+# C functions called before an instruction, in recompiled and interpreted code: "00BC29": hook_x
+hooks: {}
+
+names:
+  "008BF4": start
+  "00BC29": main
+  "00E17F": wait_a
+  "008C92": run_there
