@@ -3,6 +3,7 @@ with the interpreted one: memory, time and picture of every frame.
 
     python tools/visit.py [GAME[.STAGE[.ROOM]] ...] [--exit KIND] [--frames N] [--seed N] [--two] [--weak] [--steady] [--jobs N] [--coverage] [--pictures DIR]
     python tools/visit.py --menus NUMBER | --map NUMBER ...
+    python tools/visit.py ... --wide PIXELS
 
 --exit leaves the first room of every stage soon after the start. KIND: 0 room again, 1 map, 2 game over,
 3 stage finished, 4 game finished. --map makes that many attempts that go from the map of Dyna Blade to the
@@ -13,6 +14,10 @@ Without a place: all rooms. Every attempt begins in front of the first stage of 
 place is overwritten. Kirby gets a random ability and helper. --two: a second player joins in and plays, too.
 --weak: one hit is enough for every enemy, so bosses get beaten, too. --steady: without the slowdown of
 the console. --coverage adds what ran to tests/coverage.txt. Tells which code was interpreted because it was not known.
+
+--wide does something else: it plays with a wide picture, and tells whether its middle is always like the original
+picture, how many pictures came late, how often there was no place for an object, and what appears or vanishes
+suddenly beside the middle (tools/appear.py).
 """
 import argparse
 import collections
@@ -24,6 +29,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import appear  # noqa: E402
 import explore  # noqa: E402
 import regress  # noqa: E402
 import rooms  # noqa: E402
@@ -77,7 +83,7 @@ def from_map(number, state, args):
 
 def visit(place, state, args):
     r = random.Random("%s %d" % (place, args.seed))
-    base = os.path.join(OUT, "g%d_s%d_r%d" % place)
+    base = os.path.join(OUT, ("w%d_" % args.wide if args.wide else "") + "g%d_s%d_r%d" % place)
     keys = explore.moves(r, args.frames) if args.exit is None else menu_keys(r, args.frames)
     if args.two:
         keys = second_player(r, keys)
@@ -102,6 +108,8 @@ def visit(place, state, args):
 
 def compare(base, place, end, options, args):
     """-> dict with what was seen"""
+    if args.wide:
+        return wide(base, place, end, options, args)
     if args.weak:
         for at in range(0x18, 0x28, 2):
             options = options + ["--poke", "%X=1@%d-%d" % (0x77CE + at, end - args.frames + 200, end)]
@@ -134,6 +142,37 @@ def compare(base, place, end, options, args):
     if out["bad"] is None:
         for ext in (".c", ".interp", ".misses", ".log"):
             os.remove(base + ext)
+    return out
+
+
+def wide(base, place, end, options, args):
+    out = dict(base=base, bad=None, misses=[], interpreted=0, total=0, seen=set(), modes=set(), sudden=[], late=0, frames=0, full=0, excused=0)
+    if args.weak:
+        for at in range(0x18, 0x28, 2):
+            options = options + ["--poke", "%X=1@%d-%d" % (0x77CE + at, end - args.frames + 200, end), "--poke", "%X=0@%d-%d" % (0x77CF + at, end - args.frames + 200, end)]
+    begin = end - args.frames - 60
+    p = subprocess.run([regress.EXE, "--headless", "--frames", str(end), "--wide", str(args.wide), "--check-wide", str(begin),
+                        "--stats", base + ".stats", "--object-log", base + ".objects"] + options, capture_output=True, text=True)
+    if p.returncode:
+        out["bad"] = "exit code %d: %s" % (p.returncode, p.stderr.strip()[:300])
+        return out
+    before = full = 0
+    with open(base + ".stats") as f:
+        for line in f:
+            v = list(map(int, line.split()))
+            if v[0] <= begin:
+                full = v[12]
+                continue
+            out["modes"].add(v[1])
+            out["frames"] += 1
+            out["late"] += v[2] == 0
+            if v[10] != before and not out["bad"]:
+                out["bad"] = "middle differs at frame %d (mode %d) by %d pixels" % (v[0], v[1], v[10] - before)
+            before, out["excused"], out["full"] = v[10], v[11], v[12] - full
+    out["sudden"] = appear.sudden(base + ".objects")
+    out["seen"] = {place}
+    for ext in (".stats", ".objects"):
+        os.remove(base + ext)
     return out
 
 
@@ -194,6 +233,7 @@ def main():
     ap.add_argument("--steady", action="store_true")
     ap.add_argument("--coverage", action="store_true")
     ap.add_argument("--pictures")
+    ap.add_argument("--wide", type=int, default=0)
     args = ap.parse_args()
     chosen = [tuple(map(int, p.split("."))) for p in args.places] or [()]
     places = [r[:3] for r in rooms.rooms() if any(r[:len(c)] == c for c in chosen)]
@@ -210,12 +250,14 @@ def main():
     if args.map:
         os.remove(state)
         places, what, state = range(args.map), from_map, map_state(os.path.join(OUT, "map%d.state" % os.getpid()))
+    results = []
     misses, seen, modes, files, bad, interpreted, total = collections.Counter(), set(), set(), [], 0, 0, 0
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         for v in pool.map(lambda p: what(p, state, args), places):
             if v["bad"]:
                 bad += 1
                 print("%s: %s" % (v["base"], v["bad"]), flush=True)
+            results.append(v)
             if not v["bad"]:
                 files.append(v["base"] + ".coverage")
             modes |= v["modes"]
@@ -225,6 +267,12 @@ def main():
             for at, n in v["misses"]:
                 misses[at] += n
     os.remove(state)
+    if args.wide:
+        print("%d attempts, %d pixels wide, modes %s; %d went wrong; %d of %d pictures late; no place for an object in %d of the attempts; %d sudden changes; %.0f s" % (
+            len(places), args.wide, " ".join(map(str, sorted(modes))), bad, sum(v.get("late", 0) for v in results), sum(v.get("frames", 0) for v in results),
+            sum(v.get("full", 0) > 0 for v in results), sum(len(v.get("sudden", ())) for v in results), time.time() - start))
+        appear.report([(os.path.basename(v["base"]), v.get("sudden", ())) for v in results])
+        return bad
     print("%d attempts, %d rooms seen, modes %s; %d went wrong; %.3f %% of the instructions interpreted, from %d places; %.0f s" % (
         len(places), len(seen), " ".join(map(str, sorted(modes))), bad, 100 * interpreted / max(1, total), len(misses), time.time() - start))
     for (a, w), n in misses.most_common(6):

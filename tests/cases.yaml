@@ -5,3 +5,6 @@ green_greens: {frames: 18900, replay: green_greens.txt, poke: "737C=46"}
 # steady: better than the console, which would be late with some pictures
 intro_steady: {frames: 28000, steady: true}
 green_greens_steady: {frames: 18900, replay: green_greens.txt, poke: "737C=46", steady: true}
+# wide: the picture is so many pixels wide, and compared, too
+spring_breeze_wide: {frames: 12000, replay: spring_breeze.txt, steady: true, wide: 398}
+green_greens_wide: {frames: 18900, replay: green_greens.txt, poke: "737C=46", steady: true, wide: 598}
