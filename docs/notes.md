@@ -93,7 +93,7 @@ screens (`$CF:9CCD`) holds 0 for them.
 | `$7E:8000` | layer 2 as tiles, `$333A` x `$333C` of them, repeated |
 | `$3037`, `$303D` | the camera, x and y |
 | `$304F-$3059` | scrolling of the layers, copied to the console with the picture |
-| `$3061`, `$3063-$3066` | mode and maps of the layers, the same |
+| `$3061`, `$3063-$3066`, `$3072` | mode, maps and visible layers, the same |
 
 Some pictures that belong to a room are not made from its map: some fights, for example against Dyna Blade
 (1.4.2, 3.0.55, 4.3.6, 5.4.8, 5.8.2, 6.0.8, 6.0.9, 6.0.13, 6.0.21) and the map 4.2.7.
@@ -104,12 +104,24 @@ The middle comes from the same memory as before and is the original picture; onl
 camera does not know about them. Most of it is in `runtime/wide.c`:
 
 - **Rooms**: the sides come from the maps above, if those agree with the video memory (at most 142 of 570 tiles may
-  differ). The picture stops at the end of the room, so Kirby is farther from the middle there.
+  differ). The picture stops at the end of the room, so Kirby is farther from the middle there. The
+  ending of Milky Way Wishes still has the empty map of Marx's room, so in endings more of a map's own tiles have to
+  agree than differ, and the board with the games is never taken for a room.
 - **Rooms that are too small** (113 of 284 are one old screen wide) go on with scenery that `tools/scenery.py` makes
   while building, from the way the room's own blocks stand beside each other. Doors, ladders and the like are
   avoided. It is only a picture.
+- **The theatre**: the game's curtain is drawn once, at the stage, and beside it hang straight folds, made of the top of the
+  same curtain. The spectators are read from video memory, because the game moves them only there: it swaps the
+  halves of their pattern, which repeats after 8 tiles.
+- **King Dedede's ring**: the spectators of both sides take turns; the ring itself exists only once.
+- **Walls behind framed text** (introductions of the stages in Spring Breeze, explanation screens; packed maps at
+  `$E8:5314`, `$E8:B104`, `$E8:B6B8`, `$E9:E84F`, `$EA:4DE4`): `tools/walls.py` makes more of them while building. It finds the
+  figures on the plain ground, completes those that the edge cuts from whole ones, continues the diagonal band or the squares,
+  and spreads more whole figures over the rest. While such a wall is seen, the picture stays in the middle.
 - **Everything else**, such as menus, titles, maps, endings and the fights above, is continued while
-  playing by `runtime/grow.c`; the rules are at its top, and a table there has what they would get wrong.
+  playing by `runtime/grow.c`; the rules are at its top, and a table there has what they would get wrong. Some
+  pictures have a function of their own there: the flag of Gourmet Race, the hall of Megaton Punch, game over, the list of
+  treasures, the skies in the endings.
 - **The status bar** stays in the middle, `runtime/bars.c` continues its frame.
 - **Sprites** are collected from the game's own lists before it cuts them off (hooks in `config/super-star.yaml`), with
   their full position. What has its place on the screen, such as text, is in the middle of the wide picture.
@@ -125,9 +137,13 @@ What was measured in all rooms with 398 and 598 pixels, against 256:
 - What appears suddenly beside the middle are the stars around doors, shots, explosions, and what was already there and
   blinks. The clouds in the fight against Dyna Blade vanish where the old picture ended.
 
+`tools/seams.py` looks for places that give the sides away: what moves only in the middle, and long vertical edges that
+are in the added part only. What it still reports are things of the game (houses, trees, windows) and objects that pass
+over a pattern.
+
 Known imperfections: arches that look like doors in the scenery of 3.0.79, 3.0.80 and 1.3.9; star blocks at the outer edges
 of 3.0.66; a dark strip at the lower left of 3.1.0; the portraits that slide in in Samurai Kirby end inside of the
-picture; a second faint glow beside the sun in the ending of Revenge of Meta Knight; patterns in mirrors beside some text windows.
+picture. In the rooms of the theatre the original picture itself is open for 4 pixels at its right edge, as their maps are empty there.
 If the window becomes wider within a room, enemies that are then in sight come only after Kirby has moved on.
 
 ## Abilities

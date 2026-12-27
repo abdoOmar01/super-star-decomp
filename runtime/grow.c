@@ -228,16 +228,309 @@ static int painted(const grid_t g, int y0, int y1) {
     return n * 10 > (y1 - y0) * COLS * 8;
 }
 
+/* ---- walls behind framed text, made by tools/walls.py ---- */
+#define WALL_ROWS 32
+#define WALL_COLS (2 * SIDE + COLS)
+#define FRAME 3                         /* columns of the wall beside the frame */
+
+/* Is a map such a wall, where the screen begins at tile x, y? It may stand some rows higher or lower than in the ROM,
+ * and have other colours. Returns its tiles, and in dy how many rows lower the row 0 of the map is. */
+static const uint16_t *find_wall(const ppu_regs_t *r, int bg, int x, int y, int *dy) {
+    static const uint32_t walls[] = {0xE85314, 0xE8B104, 0xE8B6B8, 0xE9E84F, 0xEA4DE4};
+    for (size_t i = 0; i < sizeof walls / sizeof *walls; i++) {
+        int rows;
+        const uint16_t *w = find_scenery(walls[i], &rows);
+        for (*dy = 0; w && *dy <= 1; ++*dy) {
+            int same = 0, all = 0;
+            for (int v = 0; v < 26; v++)
+                for (int u = 0; u < 2 * FRAME; u++, all++) {
+                    int tx = (u < FRAME ? u : COLS - 2 * FRAME + u), ty = (y + v) & 31;
+                    if (ty + *dy >= WALL_ROWS) continue;
+                    same += !((ppu_map_entry(r, bg, tx, ty) ^ w[(ty + *dy) * WALL_COLS + SIDE + tx]) & 0xC3FF);
+                }
+            if (same * 10 >= all * 9 && !(x & 31)) return w;
+        }
+    }
+    return NULL;
+}
+
+static int wall(const ppu_regs_t *r, layer_t *l) {
+    int dy, other = 0;
+    const uint16_t *w = find_wall(r, l->bg, l->x, l->y, &dy);
+    if (!w) return 0;
+    /* its colours: those of the map if that has only one kind */
+    uint16_t first = ppu_map_entry(r, l->bg, 0, 1) & 0x3C00;
+    for (int y = 0; y < 20; y++) for (int x = 0; x < FRAME; x++) other |= (ppu_map_entry(r, l->bg, x, y) & 0x3C00) != first;
+    for (int y = 0; y < ROWS; y++)
+        for (int n = 0; n < 2 * SIDE; n++) {
+            uint16_t e = w[(((l->y + y) & 31) + dy) % WALL_ROWS * WALL_COLS + (n < SIDE ? n : n + COLS)];
+            l->side[y][n] = other ? e : (e & 0xC3FF) | first;
+        }
+    return 1;
+}
+
+int grow_framed(const ppu_regs_t *r) {
+    int dy;
+    for (int bg = 0; bg < 3; bg++)
+        if ((r->tm >> bg & 1) && !(r->bgsc[bg] & 3) && find_wall(r, bg, r->hofs[bg] >> 3, r->vofs[bg] >> 3, &dy)) return 1;
+    return 0;
+}
+
+/* The chequered flag at the start of Gourmet Race is made of tilted squares, which are the same 4 columns and 8 rows
+ * farther, and 6 columns and 2 rows farther. Slanting rows of them go: the white ones from the left to the right, then
+ * the blue ones from the right to the left. Beside the picture each does what it does inside; those which are
+ * farther out are like the last one that is seen. */
+#define FLAG_ROWS 23
+enum { NOTHING, BLUE, WHITE };          /* tiles; the others are edges between two of these */
+static const uint16_t flag_whole[10][8] = {     /* by the place across the slanting rows, and the row */
+    {0xE009, 0, 0xE009, 0, 0x200A, 0, 0x200A, 0},
+    {0, 0xE00A, 0, 0x2009, 0, 0x2009, 0, 0xE00A},
+    {0x2002, 0, 0xE004, 0, 0x2001, 0, 0x2003, 0},
+    {0, 0x2002, 0, 0x2001, 0, 0x2001, 0, 0x2002},
+    {0x2002, 0, 0xE003, 0, 0x2001, 0, 0x2004, 0},
+    {0, 0x2002, 0, 0x2001, 0, 0x2001, 0, 0x2002},
+    {0x2002, 0, 0x2001, 0, 0x2001, 0, 0x2002, 0},
+    {0, 0xE004, 0, 0x2001, 0, 0x2003, 0, 0x2002},
+    {0x2002, 0, 0x2001, 0, 0x2001, 0, 0x2002, 0},
+    {0, 0xE003, 0, 0x2001, 0, 0x2004, 0, 0x2002}};
+static int across(int x, int y, const uint16_t **whole) {
+    int a = 2 * x - y, k = (a + 1000) / 10 - 100;
+    *whole = &flag_whole[a - 10 * k][(y - 2 * k) & 7];
+    return a;
+}
+enum { FIRST = 30, ROWS_OF_SQUARES = 60 };
+typedef struct { int first[3], last[3]; uint8_t there[3][ROWS_OF_SQUARES]; } flag_t;     /* by colour */
+static uint16_t flag_tile(const flag_t *f, int x, int y) {
+    static const uint8_t no_white[] = {0, 1, 0, 7, 8, 5, 6, 7, 8, 13, 14, 11, 12, 13, 14}, no_blue[] = {0, 0, 2, 6, 5, 5, 6, 0, 0, 12, 11, 11, 12, 0, 0};
+    const uint16_t *w;
+    int gone[3], turned = 0;
+    for (int colour = BLUE; colour <= WHITE; colour++) {
+        int a = across(x, y, &w) + 10 * FIRST, k = a / 10;
+        if ((*w & 0x3FF) > WHITE && a % 10 < 2) {       /* an edge between two rows */
+            across(x - 1, y, &w);
+            int before = *w & 0x3FF;
+            across(x + 1, y, &w);
+            if (before == colour || (before > WHITE && (*w & 0x3FF) != colour)) k--;
+        }
+        k = k < f->first[colour] ? f->first[colour] : k > f->last[colour] ? f->last[colour] : k;
+        gone[colour] = !f->there[colour][k];
+    }
+    across(x, y, &w);
+    int tile = *w & 0x3FF;
+    if (gone[WHITE]) tile = no_white[tile];
+    if (gone[BLUE]) {
+        turned = tile > WHITE ? 0xC000 : 0;
+        tile = no_blue[tile];
+    }
+    return tile ? tile | ((*w & 0xFC00) ^ turned) : 0;
+}
+static int flag(const ppu_regs_t *r, layer_t *l, const grid_t g) {
+    const uint16_t *w;
+    flag_t seen = {{0, ROWS_OF_SQUARES, ROWS_OF_SQUARES}, {0}, {{0}}};
+    if (bwram[0x1390] != 3 || iram[0x2EA] != 2 || l->bg != 2 || r->bgsc[2] != 0x50 || l->y || l->x) return 0;
+    for (int y = 0; y < FLAG_ROWS; y++)
+        for (int x = 0; x < COLS; x++) if ((g[y][x] & 0x3FF) > 14) return 0;
+    for (int y = 0; y < FLAG_ROWS; y++)
+        for (int x = 0; x < COLS; x++) {
+            int k = (across(x, y, &w) + 10 * FIRST) / 10, tile = *w & 0x3FF;
+            if (tile > WHITE) continue;
+            seen.there[tile][k] = (g[y][x] & 0x3FF) == tile;
+            if (k < seen.first[tile]) seen.first[tile] = k;
+            if (k > seen.last[tile]) seen.last[tile] = k;
+        }
+    int same = 0, any = 0;
+    for (int y = 0; y < FLAG_ROWS; y++)
+        for (int x = 0; x < COLS; x++) {
+            same += flag_tile(&seen, x, y) == (g[y][x] & 0x3FF ? g[y][x] : 0);
+            any |= g[y][x] & 0x3FF;
+        }
+    if (!any || same * 10 < FLAG_ROWS * COLS * 9) return 0;             /* something else, or it is gone */
+    for (int y = 0; y < ROWS; y++)
+        for (int n = 0; n < 2 * SIDE; n++)
+            l->side[y][n] = y < FLAG_ROWS ? flag_tile(&seen, n < SIDE ? n - SIDE : n - SIDE + COLS, y) : g[y][n < SIDE ? 0 : COLS - 1];
+    return 1;
+}
+
+/* Pictures with the same few figures in many places. from: where on the screen each of them is whole; at: where in the
+ * picture, which begins at 0, it is put. Megaton Punch's was made to repeat with an offset, but the console cannot do that. */
+#define MOST_AT 40
+typedef struct {
+    uint8_t mode, bg, map;
+    uint16_t first;                     /* the first tile of the map */
+    uint8_t plain_x, plain_y;           /* where nothing is */
+    struct { uint8_t x, y, w, h; } from[5];
+    int8_t step_x, step_y, times;
+    struct { uint8_t what; int8_t x, y; } at[MOST_AT];
+} figures_t;
+static const figures_t figures[] = {
+    {11, 1, 0x58, 0x16, 3, 0, {{5, 7, 10, 9}}, 31, 3, 2,                                                    /* Megaton Punch */
+        {{0, -6, 0}, {0, 12, -4}, {0, 25, 3}, {0, 5, 7}, {0, 21, 15}, {0, 0, 19}, {0, 13, 23}}},
+    {4, 0, 0x4A, 0xFFFF, 0, 0, {{10, 0, 3, 3}, {18, 22, 3, 3}, {4, 0, 4, 4}, {1, 1, 3, 3}}, 0, 0, 0,         /* game over */
+        {{1, -1, 8}, {0, -5, 2}, {3, -10, 0}, {2, -16, 3}, {1, -22, 1}, {0, -7, 8}, {3, -13, 9}, {1, -19, 10}, {2, -6, 13},
+         {0, -11, 15}, {1, -17, 16}, {3, -22, 17}, {1, -5, 20}, {3, -10, 21}, {0, -15, 22}, {2, -21, 23}, {0, -7, 25},
+         {2, 29, 2}, {3, 30, 7}, {1, 30, 19}, {0, 36, 1}, {2, 41, 3}, {3, 47, 0}, {1, 51, 4}, {1, 35, 7}, {3, 40, 9}, {0, 45, 8},
+         {2, 50, 11}, {1, 34, 13}, {3, 39, 15}, {1, 44, 14}, {0, 49, 18}, {2, 36, 19}, {3, 43, 21}, {1, 48, 23}, {0, 53, 22},
+         {0, 35, 25}, {2, 40, 25}}},
+};
+static int scattered(const ppu_regs_t *r, layer_t *l, const grid_t g) {
+    for (size_t i = 0; i < sizeof figures / sizeof *figures; i++) {
+        const figures_t *f = &figures[i];
+        if (f->mode != bwram[0x1390] || f->bg != l->bg || f->map != r->bgsc[l->bg] || l->x || l->y) continue;
+        if (f->first != 0xFFFF && (g[0][0] & 0x3FF) != f->first) continue;
+        uint16_t plain = g[f->plain_y][f->plain_x];
+        for (int y = 0; y < ROWS; y++) for (int n = 0; n < 2 * SIDE; n++) l->side[y][n] = plain;
+        for (int again = -f->times; again <= f->times; again++)
+            for (int k = 0; k < MOST_AT && (f->at[k].x || f->at[k].y); k++) {
+                int what = f->at[k].what, x0 = f->at[k].x + again * f->step_x, y0 = f->at[k].y + again * f->step_y;
+                for (int v = 0; v < f->from[what].h; v++)
+                    for (int u = 0; u < f->from[what].w; u++) {
+                        int x = x0 + u, y = y0 + v;
+                        uint16_t e = g[f->from[what].y + v][f->from[what].x + u];
+                        if (y < 0 || y >= ROWS || x < -SIDE || x >= COLS + SIDE || (x >= 0 && x < COLS) || !((e ^ plain) & 0x3FF)) continue;
+                        l->side[y][x < 0 ? x + SIDE : x - COLS + SIDE] = e;
+                    }
+            }
+        return 1;
+    }
+    return 0;
+}
+
+/* The end of The Arena and of Milky Way Wishes: a wall with stars and a window in its middle. Both halves of the wall
+ * fit together where the picture ends, and without the 16 columns of the window in the middle, too. */
+static int starry_wall(const ppu_regs_t *r, layer_t *l, const grid_t g) {
+    if (bwram[0x1390] != 8 || (iram[0x2EA] != 6 && iram[0x2EA] != 5) || l->bg != 1 || r->bgsc[1] != 0x28 || l->x || l->y) return 0;
+    uint16_t plain = g[11][3];
+    for (int y = 0; y < ROWS; y++)
+        for (int n = 0; n < 2 * SIDE; n++) {
+            int x = (n - SIDE) & 15, from = x < 8 ? x : x + 16;
+            uint16_t e = g[y][from];
+            if (y > 4 && y < 29) {
+                if (x == 7 || x == 8 || (y > 17 && x < 8) || (y > 23 && x < 11)) e = plain;           /* window, and a star cut by it */
+                if (y > 5 && y < 15 && x > 8 && x < (y < 8 ? 13 : 14)) e = plain;     /* another one */
+                if (y == 6 && x == 12) e = g[5][27];
+            }
+            l->side[y][n] = e;
+        }
+    return 1;
+}
+
+/* Clouds on an even sky: those that the edge of the map cuts are completed like others of the same kind, or in a mirror,
+ * and all come again 32 columns away where there is room. This uses the whole map, so nothing changes while it scrolls. */
+#define SKY_COLS (COLS + 2 * SIDE)
+#define MOST_CLOUDS 96
+#define MOST_TILES 2048
+static int clouds(const ppu_regs_t *r, layer_t *l) {
+    static uint16_t sky[64][SKY_COLS];
+    static uint8_t used[64][SKY_COLS], group[64][COLS], empty[64][COLS];
+    static struct { int n, cut; struct { int16_t y, x; uint16_t e; } at[MOST_TILES]; } cloud[MOST_CLOUDS];
+    static uint32_t done;
+    if (bwram[0x1390] != 8 || iram[0x2EA] != 0 || l->bg != 1 || (r->bgsc[1] != 0x50 && r->bgsc[1] != 0x52) || l->x) return 0;
+    if (r->bgsc[1] == 0x50 && ppu_map_entry(r, 1, 0, 0) != 0x3C1E) return 0;            /* the sunset */
+    int rows = r->bgsc[1] & 2 ? 64 : 32, n = 0;
+    uint32_t hash = r->bgsc[1] ^ l->hash;       /* with the graphics, which may come later */
+    for (int y = 0; y < rows; y++) for (int x = 0; x < COLS; x++) hash = (hash ^ ppu_map_entry(r, 1, x, y)) * 16777619u;
+    if (hash != done) {
+        done = hash;
+        for (int y = 0; y < rows; y++) {
+            uint16_t plain = 0;
+            for (int x = COLS - 1; x >= 0; x--) {
+                uint16_t e = ppu_map_entry(r, 1, x, y);
+                tile_t t;
+                look_of(r, 1, e, &t);
+                empty[y][x] = t.even >= 0;
+                if (empty[y][x]) plain = e;
+            }
+            for (int x = 0; x < SKY_COLS; x++) { sky[y][x] = plain; used[y][x] = 0; }
+        }
+        memset(group, 0, sizeof group);
+        for (int y = 0; y < rows; y++)
+            for (int x = 0; x < COLS; x++) {
+                if (empty[y][x] || group[y][x] || n == MOST_CLOUDS) continue;
+                cloud[n].n = 1; cloud[n].cut = 0;
+                cloud[n].at[0].y = y; cloud[n].at[0].x = x;
+                group[y][x] = n + 1;
+                for (int i = 0; i < cloud[n].n; i++) {
+                    int v = cloud[n].at[i].y, u = cloud[n].at[i].x;
+                    cloud[n].at[i].e = ppu_map_entry(r, 1, u, v);
+                    cloud[n].cut |= u == 0 ? 1 : u == COLS - 1 ? 2 : 0;
+                    for (int k = 0; k < 9; k++) {
+                        int b = u + k % 3 - 1, a = v + k / 3 - 1;
+                        if (a < 0 || a >= rows || b < 0 || b >= COLS || empty[a][b] || group[a][b] || cloud[n].n == MOST_TILES) continue;
+                        group[a][b] = n + 1;
+                        cloud[n].at[cloud[n].n].y = a; cloud[n].at[cloud[n].n++].x = b;
+                    }
+                }
+                n++;
+            }
+        for (int i = 0; i < n; i++) {                   /* complete the cut ones */
+            if (!cloud[i].cut) continue;
+            int whole = -1, dy = 0, dx = 0, own = cloud[i].n;
+            for (int k = 0; k < n && whole < 0; k++) {
+                if (cloud[k].cut || cloud[k].n < own) continue;
+                for (int q = 0; q < cloud[k].n && whole < 0; q++) {
+                    if (cloud[k].at[q].e != cloud[i].at[0].e) continue;
+                    int a = cloud[i].at[0].y - cloud[k].at[q].y, b = cloud[i].at[0].x - cloud[k].at[q].x, same = 0, wrong = 0;
+                    for (int j = 0; j < cloud[k].n; j++) {
+                        int y = cloud[k].at[j].y + a, x = cloud[k].at[j].x + b;
+                        if (x < 0 || x >= COLS || y < 0 || y >= rows) continue;
+                        if (ppu_map_entry(r, 1, x, y) == cloud[k].at[j].e) same++; else wrong++;
+                    }
+                    if (same == own && !wrong) { whole = k; dy = a; dx = b; }
+                }
+            }
+            for (int j = 0; j < (whole < 0 ? own : cloud[whole].n) && cloud[i].n < MOST_TILES; j++) {
+                int y, x;
+                uint16_t e;
+                if (whole < 0) {
+                    y = cloud[i].at[j].y; e = cloud[i].at[j].e ^ 0x4000;
+                    x = cloud[i].cut & 1 ? -1 - cloud[i].at[j].x : 2 * COLS - 1 - cloud[i].at[j].x;
+                } else { y = cloud[whole].at[j].y + dy; x = cloud[whole].at[j].x + dx; e = cloud[whole].at[j].e; }
+                if ((x >= 0 && x < COLS) || y < 0 || y >= rows) continue;
+                cloud[i].at[cloud[i].n].y = y; cloud[i].at[cloud[i].n].x = x; cloud[i].at[cloud[i].n++].e = e;
+            }
+        }
+        for (int again = 0; again < 3; again++)         /* where they are, then on both sides */
+            for (int i = 0; i < n; i++) {
+                int shift = again == 0 ? 0 : again == 1 ? COLS : -COLS, room = 1;
+                for (int j = 0; j < cloud[i].n && room && again; j++)
+                    for (int k = 0; k < 9; k++) {
+                        int x = cloud[i].at[j].x + shift + SIDE + k % 3 - 1, y = cloud[i].at[j].y + k / 3 - 1;
+                        if (x < 0 || x >= SKY_COLS || y < 0 || y >= rows) continue;
+                        if (used[y][x] || (x >= SIDE && x < SIDE + COLS && k == 4)) room = 0;
+                    }
+                for (int j = 0; j < cloud[i].n && room; j++) {
+                    int x = cloud[i].at[j].x + shift + SIDE, y = cloud[i].at[j].y;
+                    if (x < 0 || x >= SKY_COLS) continue;
+                    sky[y][x] = cloud[i].at[j].e;
+                    used[y][x] = 1;
+                }
+            }
+    }
+    for (int y = 0; y < ROWS; y++)
+        for (int k = 0; k < 2 * SIDE; k++) l->side[y][k] = sky[(l->y + y) & (rows - 1)][k < SIDE ? k : k + COLS];
+    return 1;
+}
+
+/* The list of treasures: a heap on both sides, and above it boards that must not come again */
+static int treasures(const ppu_regs_t *r, layer_t *l, const grid_t g) {
+    if (l->bg || r->bgsc[0] != 0x3C || (g[9][0] & 0x3FF) != 0x124 || (g[0][0] & 0x3FF) != 0x117 || l->x || l->y) return 0;
+    for (int y = 0; y < ROWS; y++)
+        for (int n = 0; n < 2 * SIDE; n++) {
+            int k = (n < SIDE ? SIDE - 1 - n : n - SIDE) & 7, back = k > 3, x = back ? 7 - k : k;       /* 4 columns in mirrors */
+            l->side[y][n] = y < 8 ? g[0][0] : g[y][n < SIDE ? x : COLS - 1 - x] ^ (back ? 0 : 0x4000);
+        }
+    return 1;
+}
+
 /* What the rules below would get wrong. map0: map of the first layer, 0 is any; first: the map's first tile, 0 is any */
 enum { REPEATS, FROM_LEFT = 32, FROM_RIGHT = 64, AROUND = 96, ONLY_RIGHT = 128 };
 static const struct { int8_t mode, game, bg; uint8_t map, map0; uint16_t first; uint8_t how; } special[] = {
-    {3, -1, 0, 0x3C, 0, 0, AROUND + 3}, {3, 2, 0, 0x3C, 0, 0, 3}, {3, 0, 2, 0x50, 0, 0, AROUND + 3}, {4, 0, 2, 0x50, 0, 0, AROUND + 3},     /* frames around text */
+    {3, -1, 0, 0x3C, 0, 0, AROUND + 3}, {2, -1, 0, 0x3C, 0, 0, AROUND + 3},     /* frames around text, if they are not such a wall */
     {5, 2, 1, 0x48, 0, 0, REPEATS}, {5, 5, 1, 0x5A, 0, 0, REPEATS},     /* titles of Gourmet Race and Milky Way Wishes */
     {6, 1, 2, 0x58, 0, 0, 2}, {6, 4, 2, 0x58, 0, 0, 2},                 /* the wall around the maps */
-    {8, 0, 1, 0x52, 0, 0, 14}, {8, 0, 1, 0x50, 0, 0x3C1E, 14},
-    {8, 0, 1, 0x50, 0, 0, FROM_RIGHT + 14}, {8, 1, 0, 0x48, 0, 0, ONLY_RIGHT + 2}, {8, 1, 0, 0x48, 0, 0, 8},
-                                   /* clouds at the end of Spring Breeze */
-    {8, 6, 1, 0x28, 0, 0, 5}, {8, 6, 1, 0x2A, 0, 0, 6}, {8, 6, 0, 0x22, 0, 0, 6},                       /* end of The Arena */
+    {8, 0, 1, 0x50, 0, 0, FROM_RIGHT + 14},                             /* sunset at the end of Spring Breeze */
+    {8, 1, 0, 0x48, 0, 0, ONLY_RIGHT + 2}, {8, 1, 0, 0x48, 0, 0, 8},                                 /* end of Dyna Blade */
+    {8, 6, 1, 0x2A, 0, 0, 6}, {8, 6, 0, 0x22, 0, 0, 6}, {8, 5, 1, 0x2A, 0, 0, 6}, {8, 5, 0, 0x22, 0, 0, 6},   /* end of The Arena and of Milky Way Wishes */
     {11, 8, 1, 0x4C, 0, 0, FROM_LEFT + 6}, {11, 8, 0, 0x48, 0, 0, FROM_LEFT + 6},                       /* Megaton Punch */
     {11, 8, 0, 0x54, 0, 0x0801, FROM_LEFT + 2}, {11, 8, 1, 0x58, 0x54, 0x1400, FROM_LEFT + 5},
     {11, 8, 1, 0x58, 0x54, 0, REPEATS},
@@ -329,6 +622,46 @@ static void band(const ppu_regs_t *r, layer_t *l, const grid_t g, int y0, int y1
     }
 }
 
+/* The hall of Megaton Punch. The spectators at the back repeat after 14 columns, and 7 rows lower 8 columns farther.
+ * The stand on the left comes nearer by 6 columns and 4 rows at a time, and in a mirror so does the one on the right;
+ * in front of it is the floor. */
+static int hall(const ppu_regs_t *r, layer_t *l) {
+    static const uint8_t top[] = {12, 12, 12, 13, 13, 15}, bottom[] = {21, 21, 20, 20, 19, 18};
+    static const uint16_t cloud[2][3][3] = {{{0, 0x8C9F, 0x0C9D}, {0, 0, 0x8C9F}, {0, 0, 0}}, {{0x0C9D, 0x0C9D, 0xCC9F}, {0x0C9D, 0xCC9F, 0}, {0xCC9F, 0, 0}}};
+    static const uint16_t floor[] = {0xC82, 0xC8F, 0xC9E, 0xCAE, 0xCBE, 0xCCE, 0xCDC, 0xCEE, 0xCF2, 0xCF2, 0xCF2};     /* from row 19 */
+    if (bwram[0x1390] != 11 || r->bgsc[0] != 0x48 || r->bgsc[1] != 0x4C || l->bg > 1) return 0;
+    if ((ppu_map_entry(r, 1, 0, 4) & 0x3FF) != 0x13 || (ppu_map_entry(r, 0, 6, 6) & 0x3FF) != 8) return 0;
+    int x0 = ((l->x + 8) & 31) - 8, y0 = ((l->y + 8) & 31) - 8;         /* it shakes */
+    for (int k = 0; k < ROWS; k++)
+        for (int n = 0; n < 2 * SIDE; n++) {
+            int x = x0 + (n < SIDE ? n - SIDE : n - SIDE + COLS), y = y0 + k;
+            uint16_t e;
+            y = y < 0 ? 0 : y;
+            if (x >= 0 && x < COLS) e = ppu_map_entry(r, l->bg, x, y);
+            else if (l->bg == 0) {
+                int right = x > 0, away = right ? x - COLS : -1 - x, part = away / 6 + 1, from = 5 - away % 6;
+                int row = y - 4 * part;
+                if (from == 5 && row == 18) from = 2, row = 20;         /* the edge without the end of the yellow line */
+                if (row < top[from]) e = 0;
+                else if (row <= bottom[from]) e = ppu_map_entry(r, 0, right ? 31 - from : from, row);
+                else e = floor[y < 19 ? 0 : y > 29 ? 10 : y - 19] ^ (right ? 0x4000 : 0);
+            } else if (y < 4) {
+                int near = x < 0 ? x + 3 : x - COLS;
+                e = ppu_map_entry(r, 1, (x + 56) % 28, y);
+                if (y < 3 && near >= 0 && near < 3 && cloud[x > 0][y][near]) e = cloud[x > 0][y][near];
+            } else e = ppu_map_entry(r, 1, (x + 56 + 8 * ((y - 4) / 7)) % 14, 4 + (y - 4) % 7);
+            l->side[k][n] = e;
+        }
+    return 1;
+}
+
+/* The sun at the end of Revenge of Meta Knight exists once: on its left are the sky and the sea of the right edge. */
+static void one_sun(layer_t *l, const grid_t g) {
+    if (bwram[0x1390] != 8 || iram[0x2EA] != 4 || l->bg || l->bgsc != 0x48 || l->x || (g[6][0] & 0x3FF) != 0x00E) return;        /* 0x00E: its sky, if it is not a small picture */
+    for (int y = 0; y < ROWS; y++)
+        for (int n = 0; n < SIDE; n++) l->side[y][SIDE - 1 - n] = g[y][30 - n % 7];
+}
+
 static void look_at(const ppu_regs_t *r, layer_t *l) {
     static int seen[0x400], looking;
     grid_t g;
@@ -347,6 +680,7 @@ static void look_at(const ppu_regs_t *r, layer_t *l) {
     hash += l->x * 64 + l->y;
     if (hash == l->hash) return;
     l->hash = hash;
+    if (wall(r, l) || flag(r, l, g) || scattered(r, l, g) || starry_wall(r, l, g) || clouds(r, l) || treasures(r, l, g) || hall(r, l)) return;
     learn(g, 0);
     for (int i = 0; i < nids; i++) look_of(r, l->bg, ids[i], &looks[i]);
     for (int y = 0; y < ROWS;) {
@@ -360,6 +694,7 @@ static void look_at(const ppu_regs_t *r, layer_t *l) {
         band(r, l, g, y, end);
         y = end;
     }
+    one_sun(l, g);
     learn(g, 1);
 }
 

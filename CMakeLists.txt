@@ -34,7 +34,7 @@ include(${GEN}/files.cmake)
 add_custom_command(OUTPUT ${GEN}/scenery.bin
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/scenery.py ${GEN}/scenery.bin
   COMMAND ${CMAKE_COMMAND} -E touch ${GEN}/scenery.bin
-  DEPENDS ${CMAKE_SOURCE_DIR}/tools/scenery.py ${CMAKE_SOURCE_DIR}/tools/rooms.py ${CMAKE_SOURCE_DIR}/tools/rom.py ${ROM}
+  DEPENDS ${CMAKE_SOURCE_DIR}/tools/scenery.py ${CMAKE_SOURCE_DIR}/tools/rooms.py ${CMAKE_SOURCE_DIR}/tools/walls.py ${CMAKE_SOURCE_DIR}/tools/rom.py ${ROM}
   VERBATIM)
 # large, and all the work is in the functions it calls
 set_source_files_properties(${GEN_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1;-Wno-unused-label")

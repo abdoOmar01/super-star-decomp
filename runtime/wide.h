@@ -34,6 +34,9 @@ void wide_line(int row);                /* a line was drawn: draw the wide one, 
 /* the tile at x, y of a layer (scrolling included, 10 bits), which is outside the original picture */
 uint16_t grow_tile(const ppu_regs_t *r, int bg, int x, int y);     /* beside any other layer, grow.c */
 void grow_frame(void);
+int grow_framed(const ppu_regs_t *r);   /* is there a wall with a frame? */
+/* gen/scenery.bin, made by tools/scenery.py: scenery for the address of a room, or the number of a background, or walls */
+const uint16_t *find_scenery(uint32_t at, int *rows);
 uint16_t bar_tile(int game, int column, int row);     /* beside the status bar, bars.c */
 uint16_t wide_tile(const ppu_regs_t *r, int bg, int x, int y);
 

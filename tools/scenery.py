@@ -17,6 +17,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rom  # noqa: E402
 import rooms  # noqa: E402
+import walls  # noqa: E402
 
 DATA = rom.load()
 BLOCKS = 8              # columns of 24 pixels: (598 - 248) / 2 are needed
@@ -25,8 +26,9 @@ NO_REPEAT = 188, 217, 219, 220, 221, 226     # backgrounds with an edge that sho
 AVOID = [0x0E, 0x0F, 0x3E, 0x54, 0x8E, 0x8F] + list(range(0x5A, 0x60)) + list(range(0x70, 0x79))   # kinds of blocks: ladders, doors, fuses, what can be broken
 SOLID = range(0x50, 0x79)
 ONCE = {246: range(0x05, 0x24)}         # blocks that belong to one thing: Halberd's reactor
-REPEAT = 233, 6                         # the theatre (blocks, graphics): the stage repeats, the curtain is made by runtime/wide.c
+THEATRE = 233, 6                        # its rooms (blocks, graphics) are continued by runtime/wide.c
 RING = 219              # the background of King Dedede's ring
+RING_ROOM = 247         # blocks of the ring; on both sides of it are 2 columns of spectators
 CHOICES = 48
 NONE = -1               # in canvases: not in a room
 REVERSED = [int("{:08b}".format(i)[::-1], 2) for i in range(256)]
@@ -218,8 +220,8 @@ def grow_rooms(group):
     """the rooms with the same blocks and graphics -> [(address, height, left columns + right columns)]"""
     blocks, graphics, rows = group
     all_rooms = {a: Room(a) for a in rows}
-    if (blocks, graphics) == REPEAT:
-        return [(a, r.h, r.map[:, [i % 8 for i in list(range(-BLOCKS, 0)) + list(range(r.w, r.w + BLOCKS))]]) for a, r in all_rooms.items()]
+    if blocks == RING_ROOM:
+        return [(a, r.h, np.tile(r.map[:, [0, 1, -2, -1]], BLOCKS // 2)) for a, r in all_rooms.items()]
     table = unpack(item(blocks))
     picture = block_picture(unpack(item(graphics)), table)
     maps = [r.map for r in all_rooms.values()]
@@ -256,7 +258,7 @@ def main():
     groups = collections.defaultdict(list)
     for a in sorted({r[3] for r in rooms.rooms()}):
         r = Room(a)
-        if r.kind != 255 and r.blocks:
+        if r.kind != 255 and r.blocks and (r.blocks, r.graphics) != THEATRE:
             groups[r.blocks, r.graphics].append(a)
     work = sorted(((b, g, rows) for (b, g), rows in groups.items()), key=lambda w: -len(w[2]))
     out = []
@@ -265,6 +267,7 @@ def main():
         for part in pool.map(grow_rooms, work):
             out += part
         out += far
+    out += walls.walls(unpack)
     out.sort(key=lambda t: t[0])
     # number; for each: address, rows, where; then the blocks, row by row, 16 bits each
     head, body = struct.pack("<I", len(out)), b""

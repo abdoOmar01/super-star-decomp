@@ -52,7 +52,7 @@ static struct {
 #define SIDE 8
 #define FAR_SIDE 48
 extern const uint32_t scenery_data[];
-static const uint16_t *find_scenery(uint32_t at, int *rows) {
+const uint16_t *find_scenery(uint32_t at, int *rows) {
     uint32_t n = scenery_data[0];
     const uint32_t *entry = scenery_data + 1;
     for (uint32_t i = 0; i < n; i++, entry += 3)
@@ -67,11 +67,6 @@ static uint16_t room_tile(int tx, int ty) {
     if (room.loops) { int w = room.width / 8; tx %= w; if (tx < 0) tx += w; }
     if (ty < 0 || ty >= room.height / 8) return 0;
     int block;
-    if (room.theatre && ty < 24 && (tx < 0 || tx >= PIC_W / 8)) {
-        /* its curtain goes on: the left one, and on the right the same in a mirror */
-        if (tx < 0) return room_tile(((tx % 3) + 3) % 3, ty);
-        return room_tile((2 - (tx - PIC_W / 8) % 3), ty) ^ 0x4000;
-    }
     if (tx < 0 || tx >= room.width / 8) {
         int column = tx < 0 ? (tx + SIDE * 3) / 3 : SIDE + (tx - room.width / 8) / 3;
         if (!room.beside || ty / 3 >= room.rows || tx < -SIDE * 3 || column >= 2 * SIDE) return 0;
@@ -84,6 +79,16 @@ static uint16_t room_tile(int tx, int ty) {
     }
     const uint8_t *t = room.tiles + (ty % 3 * 3 + tx % 3) * PLACE_BYTES + block * 2;
     return block * 2 < PLACE_BYTES ? t[0] | t[1] << 8 : 0;
+}
+
+/* Beside the stage of the theatre hangs more of its curtain: four columns of straight folds from the top of the game's
+ * own one, down to the edge of the stage. Every second tile is upside down, so that they join. The edge of the stage goes
+ * on, and so do the spectators, who move only in video memory; 8 columns of them repeat. */
+static uint16_t theatre_tile(const ppu_regs_t *r, int tx, int ty) {
+    int right = tx >= PIC_W / 8;
+    if (ty > 24) return ppu_map_entry(r, 0, tx & 31, ty);
+    if (ty == 24) return room_tile(0, ty);
+    return room_tile((right ? 31 - tx : tx) & 3, 1) ^ (right ? 0x4000 : 0) ^ (ty & 1 ? 0x8000 : 0);
 }
 
 static uint16_t far_tile(int tx, int ty) {
@@ -111,7 +116,10 @@ uint16_t wide_tile(const ppu_regs_t *r, int bg, int x, int y) {
         return bg == 1 ? bar_tile(iram16(0x2EA), column, y >> 3 & 31) : 0x2000;
     }
     int middle = wide_width / 2 - wide_view.at;
-    if (bg == 0 && wide_view.in_room) return room_tile(whole(room.x + middle, x) >> 3, whole(room.y, y) >> 3);
+    if (bg == 0 && wide_view.in_room) {
+        int tx = whole(room.x + middle, x) >> 3, ty = whole(room.y, y) >> 3;
+        return room.theatre && (tx < 0 || tx >= PIC_W / 8 || ty > 24) ? theatre_tile(r, tx, ty) : room_tile(tx, ty);
+    }
     if (bg == 1 && wide_view.far_room && room.theatre) return 0;        /* dark behind the curtain */
     if (bg == 1 && wide_view.far_room) return far_tile(whole(room.far_x + middle, x) >> 3, whole(room.far_y, y) >> 3);
     return grow_tile(r, bg, x, y);
@@ -124,14 +132,18 @@ void wide_set_width(int w) {
     memset(wide_fb, 0, sizeof wide_fb);
 }
 
-/* how many of the tiles in the middle are not those of the map? */
+/* How many of the tiles in the middle are not those of the map? An ending may still have the map of the last room, which is
+ * almost empty where Marx is fought: then so few of its own tiles agree that it is not what is shown. */
 static int misfits(int bg) {
     ppu_regs_t r = ppu;                 /* as they will be: the status bar has changed some */
     memcpy(r.bgsc, iram + 0x63, 4);
-    int wrong = 0, x0 = (bg ? room.far_x : room.x) >> 3, y0 = (bg ? room.far_y : room.y) >> 3;
-    for (int y = y0 + 1; y < y0 + 20; y++) for (int x = x0 + 1; x < x0 + 31; x++)
-        wrong += ppu_map_entry(&r, bg, x, y) != (bg ? far_tile(x, y) : room_tile(x, y));
-    return wrong;
+    int wrong = 0, right = 0, x0 = (bg ? room.far_x : room.x) >> 3, y0 = (bg ? room.far_y : room.y) >> 3;
+    for (int y = y0 + 1; y < y0 + 20; y++) for (int x = x0 + 1; x < x0 + 31; x++) {
+        int seen = ppu_map_entry(&r, bg, x, y), same = seen == (bg ? far_tile(x, y) : room_tile(x, y));
+        wrong += !same;
+        right += same && seen & 0x3FF;
+    }
+    return bwram[0x1390] == 8 && right < wrong ? 19 * 30 : wrong;
 }
 
 /* Where the original picture begins in the wide one while the camera is at x. The wide picture ends where the
@@ -313,13 +325,18 @@ void wide_new_picture(void) {
     int picture = (iram[0x61] & 7) == 1;
     wide_misfits = -1;
     wide_view.in_room = wide_view.far_room = 0;
-    if (picture && room.stride && room.width >= PIC_W) {
+    if (picture && room.stride && room.width >= PIC_W && bwram[0x1390] != 1) {      /* 1: the board with the games */
         wide_misfits = misfits(0);
         wide_view.in_room = wide_misfits < 19 * 30 / 4;
     }
     if (picture && wide_view.in_room && room.far_w && room.far_h && room.far_w * room.far_h * 2 <= (int)sizeof room.far_tiles)
         wide_view.far_room = misfits(1) < 19 * 30 / 4;
-    wide_view.at = wide_view.in_room ? place((int16_t)iram16(0x37)) : middle;
+    /* a frame stays in the middle, whatever room is seen in it */
+    ppu_regs_t r = ppu;                 /* as they will be */
+    memcpy(r.bgsc, iram + 0x63, 4);
+    r.tm = iram[0x72];
+    for (int bg = 0; bg < 3; bg++) { r.hofs[bg] = iram16(0x4F + 2 * bg); r.vofs[bg] = iram16(0x55 + 2 * bg); }
+    wide_view.at = wide_view.in_room && !grow_framed(&r) ? place((int16_t)iram16(0x37)) : middle;
     /* what has its place on the screen goes to the middle, but stays with a framed picture that is a little beside it */
     wide_view.fixed = abs(wide_view.at - middle) <= 16 ? wide_view.at : middle;
 }

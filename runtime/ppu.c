@@ -191,6 +191,8 @@ static void make_windows(line_t *l, const ppu_regs_t *r) {
         from[w] = r->wh[w * 2];
         to[w] = r->wh[w * 2 + 1];
         if (!wide || from[w] > to[w]) continue;
+        /* one within the hidden columns is meant to be none */
+        if (to[w] < HIDDEN || from[w] > PIC_W - 1 - HIDDEN) { from[w] = 1; to[w] = 0; continue; }
         if (from[w] <= HIDDEN) from[w] = -WIDEST;       /* goes on beyond the edge */
         if (to[w] >= PIC_W - 1 - HIDDEN) to[w] = WIDEST;
     }
