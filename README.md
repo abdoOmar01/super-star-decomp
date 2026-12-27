@@ -69,6 +69,7 @@ python tools/visit.py --steady                      # without the slowdown of th
 python tools/visit.py --wide 398                    # with a wide picture: is its middle the original one? does anything
                                                     # appear or vanish suddenly beside it (tools/appear.py)?
 python tools/seams.py                               # wide: do the sides stand still, or end in hard edges? also: seams.py 8 0.3.2
+python tools/ends.py                                # what tools/scenery.py added: is anything cut in half?
 build/cmake/super-star.exe --headless --frames 28000 --stats FILE   # late pictures, crowded lines
 python tools/disasm.py [--list ADDRESS]             # what was found, or one function
 build/cmake/super-star.exe --headless --replay tests/replays/green_greens.txt --frames 18900 --poke 737C=46 --shots FOLDER 600

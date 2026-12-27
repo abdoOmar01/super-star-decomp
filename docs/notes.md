@@ -109,7 +109,12 @@ camera does not know about them. Most of it is in `runtime/wide.c`:
   agree than differ, and the board with the games is never taken for a room.
 - **Rooms that are too small** (113 of 284 are one old screen wide) go on with scenery that `tools/scenery.py` makes
   while building, from the way the room's own blocks stand beside each other. Doors, ladders and the like are
-  avoided. It is only a picture.
+  avoided. It is only a picture. What was put together column by column is then repaired as a whole, so that a tree
+  has its base and a branch its bell: it costs much if something ends where it never does in the game, or if quite
+  different colours touch (the colours of a room are the packed thing that byte `$19` of its head names: 2 bytes, then
+  rows of 16). Several beginnings are tried, and the best one is kept. `tools/ends.py` tells where that did not work
+  out: 105 places in 20 of 175 rooms, of 641 in 73 before there was a repair. 79 of them are in the forests of 0.0.5, 4.1.4
+  and 6.0.3, in 1.0.3 and 0.2.6.
 - **The theatre**: the game's curtain is drawn once, at the stage, and beside it hang straight folds, made of the top of the
   same curtain. The spectators are read from video memory, because the game moves them only there: it swaps the
   halves of their pattern, which repeats after 8 tiles.
@@ -141,8 +146,8 @@ What was measured in all rooms with 398 and 598 pixels, against 256:
 are in the added part only. What it still reports are things of the game (houses, trees, windows) and objects that pass
 over a pattern.
 
-Known imperfections: arches that look like doors in the scenery of 3.0.79, 3.0.80 and 1.3.9; star blocks at the outer edges
-of 3.0.66; a dark strip at the lower left of 3.1.0; the portraits that slide in in Samurai Kirby end inside of the
+Known imperfections: leaves of different trees that meet in a straight line in the forests of 0.0.5, 4.1.4 and 6.0.3; halves of
+arches in the scenery of 3.0.79 and 5.4.3; a dark strip at the lower left of 3.1.0; the portraits that slide in in Samurai Kirby end inside of the
 picture. In the rooms of the theatre the original picture itself is open for 4 pixels at its right edge, as their maps are empty there.
 If the window becomes wider within a room, enemies that are then in sight come only after Kirby has moved on.
 
