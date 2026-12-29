@@ -127,7 +127,11 @@ camera does not know about them. Most of it is in `runtime/wide.c`:
   playing by `runtime/grow.c`; the rules are at its top, and a table there has what they would get wrong. Some
   pictures have a function of their own there: the flag of Gourmet Race, the hall of Megaton Punch, game over, the list of
   treasures, the skies in the endings.
-- **The status bar** stays in the middle, `runtime/bars.c` continues its frame.
+- **The hall of Megaton Punch**: the edge of the floor slants by 29 lines in 45 pixels, which tiles cannot follow. So its
+  stands are the only thing that is put together from pixels (`grow_pixels`): the group of figures comes again and again,
+  each time nearer, and hides where the one behind it is cut. That may cover the outer 4 columns of the original picture.
+- **The status bar** stays in the middle, `runtime/bars.c` continues its frame. Dyna Blade's is orange on the left and blue
+  on the right, because the bar itself ends in blue there, with a helper and without one.
 - **Sprites** are collected from the game's own lists before it cuts them off (hooks in `config/super-star.yaml`), with
   their full position. What has its place on the screen, such as text, is in the middle of the wide picture.
 - **Enemies** come and go at the edges of the wide picture: the hooks change the limits at `$01:925E-93F3`,

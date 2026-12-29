@@ -238,11 +238,21 @@ static void draw_bg(line_t *l, const ppu_regs_t *r, int bg, int bits, int low, i
     int base = (r->bgnba[bg >> 1] >> (bg & 1) * 4 & 15) << 12, colors = mode == 0 ? bg * 32 : 0;
     int per_tile = mode == 2 || mode == 4, wide = is_wide(l);
     if (mosaic) y = (y - 1) / size * size + 1;
+    int own_at = 0;
+    const uint8_t *own = wide && bits == 4 ? grow_pixels(r, bg, r->vofs[bg] + y, &own_at) : NULL;
     int cached = -1 << 20, cached_y = 0, priority = 0, palette = 0;
     uint8_t px[8] = {0};
     for (int i = 0; i < l->x1 - l->x0; i++) {
         int x = l->x0 + i;
         if (mosaic) x = x >= 0 ? x / size * size : -((size - 1 - x) / size) * size;
+        if (own && (x < HIDDEN || x >= PIC_W - HIDDEN)) {
+            int at = x + ((r->hofs[bg] + 16) & 255) - 16;       /* it may shake */
+            at = own_at + (x < HIDDEN ? at : PIC_W - 1 - at);
+            if (at >= 0 && at < own_at + HIDDEN) {
+                if (own[at]) put(l, r, bg, i, low, cgram[own[at]], bg);
+                continue;
+            }
+        }
         int h = r->hofs[bg], v = r->vofs[bg], hx = x + h;
         if (per_tile) {
             int column = (x + (h & 7)) >> 3;

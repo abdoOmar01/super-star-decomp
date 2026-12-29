@@ -623,29 +623,22 @@ static void band(const ppu_regs_t *r, layer_t *l, const grid_t g, int y0, int y1
 }
 
 /* The hall of Megaton Punch. The spectators at the back repeat after 14 columns, and 7 rows lower 8 columns farther.
- * The stand on the left comes nearer by 6 columns and 4 rows at a time, and in a mirror so does the one on the right;
- * in front of it is the floor. */
+ * In front of them are a stand on both sides and the floor, see hall_pixels. */
+static int in_hall(const ppu_regs_t *r) {
+    return bwram[0x1390] == 11 && r->bgsc[0] == 0x48 && r->bgsc[1] == 0x4C &&
+           (ppu_map_entry(r, 1, 0, 4) & 0x3FF) == 0x13 && (ppu_map_entry(r, 0, 6, 6) & 0x3FF) == 8;
+}
 static int hall(const ppu_regs_t *r, layer_t *l) {
-    static const uint8_t top[] = {12, 12, 12, 13, 13, 15}, bottom[] = {21, 21, 20, 20, 19, 18};
     static const uint16_t cloud[2][3][3] = {{{0, 0x8C9F, 0x0C9D}, {0, 0, 0x8C9F}, {0, 0, 0}}, {{0x0C9D, 0x0C9D, 0xCC9F}, {0x0C9D, 0xCC9F, 0}, {0xCC9F, 0, 0}}};
-    static const uint16_t floor[] = {0xC82, 0xC8F, 0xC9E, 0xCAE, 0xCBE, 0xCCE, 0xCDC, 0xCEE, 0xCF2, 0xCF2, 0xCF2};     /* from row 19 */
-    if (bwram[0x1390] != 11 || r->bgsc[0] != 0x48 || r->bgsc[1] != 0x4C || l->bg > 1) return 0;
-    if ((ppu_map_entry(r, 1, 0, 4) & 0x3FF) != 0x13 || (ppu_map_entry(r, 0, 6, 6) & 0x3FF) != 8) return 0;
+    if (l->bg != 1 || !in_hall(r)) return 0;
     int x0 = ((l->x + 8) & 31) - 8, y0 = ((l->y + 8) & 31) - 8;         /* it shakes */
     for (int k = 0; k < ROWS; k++)
         for (int n = 0; n < 2 * SIDE; n++) {
             int x = x0 + (n < SIDE ? n - SIDE : n - SIDE + COLS), y = y0 + k;
             uint16_t e;
             y = y < 0 ? 0 : y;
-            if (x >= 0 && x < COLS) e = ppu_map_entry(r, l->bg, x, y);
-            else if (l->bg == 0) {
-                int right = x > 0, away = right ? x - COLS : -1 - x, part = away / 6 + 1, from = 5 - away % 6;
-                int row = y - 4 * part;
-                if (from == 5 && row == 18) from = 2, row = 20;         /* the edge without the end of the yellow line */
-                if (row < top[from]) e = 0;
-                else if (row <= bottom[from]) e = ppu_map_entry(r, 0, right ? 31 - from : from, row);
-                else e = floor[y < 19 ? 0 : y > 29 ? 10 : y - 19] ^ (right ? 0x4000 : 0);
-            } else if (y < 4) {
+            if (x >= 0 && x < COLS) e = ppu_map_entry(r, 1, x, y);
+            else if (y < 4) {
                 int near = x < 0 ? x + 3 : x - COLS;
                 e = ppu_map_entry(r, 1, (x + 56) % 28, y);
                 if (y < 3 && near >= 0 && near < 3 && cloud[x > 0][y][near]) e = cloud[x > 0][y][near];
@@ -653,6 +646,96 @@ static int hall(const ppu_regs_t *r, layer_t *l) {
             l->side[k][n] = e;
         }
     return 1;
+}
+
+/* The stand on the left of the hall is a group of figures, 48 pixels wide. It comes nearer 45 pixels farther out and 29 lines
+ * lower, as the edge of the floor slants, so tiles cannot show it: it is put together from pixels. Each group hides where the
+ * one behind it is cut. The right side is the same in a mirror. */
+#define GROUP_W 48
+#define GROUP_TOP 96
+#define GROUP_H 80
+#define STEP_X 45
+#define STEP_Y 29
+#define DARK 0x41                       /* between the figures */
+#define FOOT 0x28                       /* below them */
+#define EDGE 0x2C                       /* of the floor */
+#define HALL_ROWS 256
+#define HALL_IN 4                       /* columns within the original picture, which the console is likely to hide */
+
+static uint8_t pixel(const ppu_regs_t *r, uint16_t e, int x, int y) {      /* of layer 1: 4 bits and its palette */
+    int a = ((r->bgnba[0] & 15) << 12) + (e & 0x3FF) * 16 + (e & 0x8000 ? 7 - (y & 7) : y & 7), b = e & 0x4000 ? x & 7 : 7 - (x & 7);
+    int low = vram[a & 0x7FFF], high = vram[(a + 8) & 0x7FFF];
+    int c = (low >> b & 1) | (low >> (b + 8) & 1) << 1 | (high >> b & 1) << 2 | (high >> (b + 8) & 1) << 3;
+    return c ? c | (e >> 6 & 0x70) : 0;
+}
+
+static uint8_t hall_side[HALL_ROWS][8 * SIDE + HALL_IN];        /* the left side; the last columns are 0 to 3 of the picture */
+static void stamp(int x, int y, uint8_t c) {
+    x += 8 * SIDE;
+    if (c && x >= 0 && x < 8 * SIDE + HALL_IN && y >= 0 && y < HALL_ROWS) hall_side[y][x] = c;
+}
+
+static void make_hall(const ppu_regs_t *r) {
+    static const uint16_t floor[] = {0xC9E, 0xCAE, 0xCBE, 0xCCE, 0xCDC, 0xCEE, 0xCF2, 0xC66, 0xCF2};      /* from row 21 */
+    static uint8_t group[GROUP_H][GROUP_W];
+    memset(hall_side, 0, sizeof hall_side);
+    for (int y = 0; y < GROUP_H; y++)
+        for (int x = 0; x < GROUP_W; x++) {
+            int v = GROUP_TOP + y, inside = (x - 2) * STEP_Y <= (174 - v) * STEP_X;    /* with the edge of the floor */
+            uint8_t c = inside ? pixel(r, ppu_map_entry(r, 0, x >> 3, v >> 3), x, v) : 0;
+            if (c && x < 4 && v >= 119 && v < 140) c = DARK;        /* no bits of a figure that is not there */
+            if (x >= 44 && v >= 143) c = 0;                         /* nor of the line at the end of the hall */
+            group[y][x] = c;
+        }
+    for (int y = 0; y < HALL_ROWS; y++)
+        for (int x = -8 * SIDE; x < HALL_IN; x++) {
+            uint8_t c = 0;
+            int above = (174 - y) * STEP_X - (x - 2) * STEP_Y;      /* the edge of the floor */
+            if (x >= 0) c = y >= GROUP_TOP && y < GROUP_TOP + GROUP_H ? group[y - GROUP_TOP][x] : 0;
+            if (c) ;
+            else if (x >= 0) c = pixel(r, ppu_map_entry(r, 0, 0, y >> 3), x, y);
+            else if (above >= 0) c = above < 2 * STEP_X ? EDGE : above < 6 * STEP_X ? FOOT : 0;
+            else {
+                int row = y >> 3;
+                c = pixel(r, floor[row < 21 ? 0 : row > 29 ? 8 : row - 21], x, y);
+            }
+            hall_side[y][x + 8 * SIDE] = c;
+        }
+    /* The last line between the boards of the floor goes on. Its colours are those of the next one, whose middle is the
+     * darkest pixel near the place where it is expected. */
+    for (int y = 194; y <= 224; y++) {
+        int near = 33 - (y - 193) * 14 / 15, to = 2 - (y - 193) * 119 / 100, from = near;
+        uint8_t c[7];
+        for (int k = 0; k < 7; k++) c[k] = pixel(r, ppu_map_entry(r, 0, (near - 3 + k) >> 3, y >> 3), near - 3 + k, y);
+        for (int k = 1; k < 6; k++) if (c[k] < c[from - near + 3]) from = near - 3 + k;
+        for (int k = -1; k < 2; k++) if (to + k < 0) stamp(to + k, y, c[from - near + 3 + k]);
+    }
+    for (int k = 1; GROUP_TOP + k * STEP_Y < HALL_ROWS; k++) {
+        /* Toad looks over the shoulders of the next group */
+        for (int y = 129; y < 172; y++)
+            for (int x = 32; x < 47; x++) {
+                int own = y < 137 || (x >= 38 && y < 143);
+                uint8_t c = own ? group[y - GROUP_TOP][x] : DARK;
+                stamp(x - 47 - (k - 1) * STEP_X, y - 11 + (k - 1) * STEP_Y, c);
+            }
+        for (int y = 0; y < GROUP_H; y++)
+            for (int x = 0; x < GROUP_W; x++) stamp(x - k * STEP_X, GROUP_TOP + y + k * STEP_Y, group[y][x]);
+    }
+}
+
+/* Line y of what is beside a layer, if that is not made of tiles: colours, 0 is none. at: which of them is at the left edge
+ * of the map; on the right it is the same in a mirror. */
+const uint8_t *grow_pixels(const ppu_regs_t *r, int bg, int y, int *at) {
+    static int made, is_hall;
+    if (bg != 0 || bwram[0x1390] != 11) return NULL;
+    if (made != now) {
+        made = now;
+        is_hall = in_hall(r);
+        if (is_hall) make_hall(r);
+    }
+    *at = 8 * SIDE;
+    y = ((y + 16) & 255) - 16;                          /* it shakes */
+    return is_hall && r->bgsc[0] == 0x48 ? hall_side[y < 0 ? 0 : y] : NULL;
 }
 
 /* The sun at the end of Revenge of Meta Knight exists once: on its left are the sky and the sea of the right edge. */
